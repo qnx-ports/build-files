@@ -25,7 +25,10 @@ PREFIX ?= /usr/local
 
 BOOST_CPP_VERSION_FLAG ?= -std=c++11
 
-ifneq ($(wildcard $(QNX_TARGET)/usr/include/python3.11),)
+ifneq ($(wildcard $(QNX_TARGET)/usr/include/python3.13),)
+	PYTHON_VERSION = 3.13
+	PYTHON_USER_CONFIG=user-config-python313.jam
+else ifneq ($(wildcard $(QNX_TARGET)/usr/include/python3.11),)
 	PYTHON_VERSION = 3.11
 	PYTHON_USER_CONFIG=user-config-python311.jam
 else
