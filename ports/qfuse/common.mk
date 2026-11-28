@@ -1,31 +1,44 @@
-# SPDX-License-Identifier: MIT
-ifndef QFUSE_PORT_DIR
-QFUSE_PORT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-endif
-ifndef QFUSE_NATIVE_STAGE
-QFUSE_NATIVE_STAGE := $(if $(strip $(INSTALL_ROOT_nto)),$(abspath $(INSTALL_ROOT_nto)),$(QFUSE_PORT_DIR)/stage)
-endif
-ifndef QFUSE_NATIVE_PREFIX
-QFUSE_NATIVE_PREFIX := $(if $(strip $(PREFIX)),$(PREFIX),/usr/local)
-endif
-override INSTALL_ROOT_nto := $(QFUSE_NATIVE_STAGE)
-override PREFIX := $(QFUSE_NATIVE_PREFIX)
 ifndef QCONFIG
 QCONFIG=qconfig.mk
 endif
 include $(QCONFIG)
-ifneq ($(INSTALL_ROOT_nto),$(QFUSE_NATIVE_STAGE))
-$(error SDK configuration changed the private staging root)
-endif
-ifneq ($(strip $(QNX_TARGET)),)
-ifneq ($(filter $(abspath $(QNX_TARGET))%,$(abspath $(INSTALL_ROOT_nto))),)
-$(error INSTALL_ROOT_nto must stay outside the licensed SDP)
-endif
-endif
-QNX_PROJECT_ROOT ?= $(abspath $(QFUSE_PORT_DIR)/../../../qfuse)
-QFUSE_GENERATED := $(QFUSE_PORT_DIR)/build/generated
+
+NAME=qfuse
+
+QNX_PROJECT_ROOT ?= $(PRODUCT_ROOT)/../../$(NAME)
+
+#$(INSTALL_ROOT_$(OS)) is pointing to $QNX_TARGET
+#by default, unless it was manually re-routed to
+#a staging area by setting both INSTALL_ROOT_nto
+#and USE_INSTALL_ROOT
+INSTALL_ROOT ?= $(INSTALL_ROOT_$(OS))
+
+#A prefix path to use **on the target**. This is
+#different from INSTALL_ROOT, which refers to a
+#installation destination **on the host machine**.
+#Default is /usr/local
 PREFIX ?= /usr/local
-USEFILE :=
-CCFLAGS += -std=c11 -D_QNX_SOURCE -D_FILE_OFFSET_BITS=64 -g -O1
-EXTRA_SRCVPATH += $(QNX_PROJECT_ROOT)/src $(QFUSE_GENERATED) $(QNX_PROJECT_ROOT)/.cache/libfuse/lib
-EXTRA_INCVPATH += $(QNX_PROJECT_ROOT)/include $(QNX_PROJECT_ROOT)/.cache/libfuse/include $(QFUSE_GENERATED)
+
+#override 'all' target to bypass the default QNX build system
+ALL_DEPENDENCIES = $(NAME)_all
+.PHONY: $(NAME)_all install clean
+
+include $(MKFILES_ROOT)/qtargets.mk
+
+ifndef NO_TARGET_OVERRIDE
+
+#QFuse's own build script compiles libfuse3.a, qfuse-mount and
+#qfuse-unmount with qcc for this CPU, then installs them with the
+#FUSE and QFuse headers and pkg-config files.
+$(NAME)_all:
+	$(QNX_PROJECT_ROOT)/scripts/build-native.sh build $(CPUVARDIR) $(CURDIR)/build
+
+install: $(NAME)_all
+	@echo Installing...
+	$(QNX_PROJECT_ROOT)/scripts/build-native.sh install $(CPUVARDIR) $(CURDIR)/build $(INSTALL_ROOT)/$(CPUVARDIR) $(PREFIX)
+	@echo Done.
+
+clean:
+	rm -rf build
+
+endif
