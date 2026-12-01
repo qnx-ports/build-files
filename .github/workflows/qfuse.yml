@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gowtham0992/qfuse
-          ref: 041db24863e2d16f43cbf995544d58bc77c99a08
+          ref: 3a5049f96b08037083f84fd77d7e6a9a793a4d82
           path: qfuse
 
       - name: Build qfuse

@@ -13,7 +13,7 @@ and s3fs; see the QFuse repository for those and for its test results.
 - QNX SDP 8.0 (x86_64 and aarch64le)
 
 # Git commit:
-- `041db24863e2d16f43cbf995544d58bc77c99a08` (the workflow builds this commit)
+- `3a5049f96b08037083f84fd77d7e6a9a793a4d82` (tag v0.9.2; the workflow builds this commit)
 
 ## Dependencies
 - python3 and curl on the host: the build fetches the libfuse 3.16.2 headers it
@@ -42,7 +42,7 @@ source ~/qnx800/qnxsdp-env.sh
 # Clone qfuse
 cd ~/qnx_workspace
 git clone https://github.com/gowtham0992/qfuse.git
-git -C qfuse checkout 041db24863e2d16f43cbf995544d58bc77c99a08
+git -C qfuse checkout 3a5049f96b08037083f84fd77d7e6a9a793a4d82
 
 # Build and install qfuse
 make -C build-files/ports/qfuse install
@@ -54,7 +54,7 @@ make -C build-files/ports/qfuse install
 mkdir -p ~/qnx_workspace && cd qnx_workspace
 git clone https://github.com/qnx-ports/build-files.git
 git clone https://github.com/gowtham0992/qfuse.git
-git -C qfuse checkout 041db24863e2d16f43cbf995544d58bc77c99a08
+git -C qfuse checkout 3a5049f96b08037083f84fd77d7e6a9a793a4d82
 
 # source qnxsdp-env.sh
 source ~/qnx800/qnxsdp-env.sh
