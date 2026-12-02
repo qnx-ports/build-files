@@ -1,0 +1,352 @@
+diff --git a/src/Makefile b/src/Makefile
+index 92bf776..6ae90b5 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -234,6 +234,15 @@ ifeq ($(uname_S),Haiku)
+ 	FINAL_CFLAGS+= -DBSD_SOURCE
+ 	FINAL_LDFLAGS+= -lbsd -lnetwork
+ 	FINAL_LIBS+= -lpthread
++else
++ifeq ($(uname_S),QNX)
++	# QNX Neutrino. pthreads, dlopen() and the realtime calls live in libc;
++	# sockets live in libsocket. -E exports the server's symbols to modules.
++	# The main thread's stack is 512 KB by default, which lzf_compress()
++	# alone fills with its hash table, so ask for the 8 MB Linux gives.
++	FINAL_CFLAGS+= -D_QNX_SOURCE
++	FINAL_LDFLAGS+= -Wl,-E -Wl,-z,stack-size=8388608
++	FINAL_LIBS+= -lsocket
+ else
+ 	# All the other OSes (notably Linux)
+ 	FINAL_LDFLAGS+= -rdynamic
+@@ -248,6 +257,7 @@ endif
+ endif
+ endif
+ endif
++endif
+ 
+ ifdef OPENSSL_PREFIX
+ 	OPENSSL_CFLAGS=-I$(OPENSSL_PREFIX)/include
+diff --git a/src/config.h b/src/config.h
+index 580b0ae..3941c12 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -100,6 +100,21 @@
+ #endif
+ #endif
+ 
++#ifdef __QNX__
++/* QNX defines no IOV_MAX; writev() takes up to UIO_MAXIOV entries. Its
++ * <sys/param.h> has no MIN() and MAX(). */
++#include <sys/uio.h>
++#ifndef IOV_MAX
++#define IOV_MAX UIO_MAXIOV
++#endif
++#ifndef MIN
++#define MIN(a, b) (((a) < (b)) ? (a) : (b))
++#endif
++#ifndef MAX
++#define MAX(a, b) (((a) > (b)) ? (a) : (b))
++#endif
++#endif
++
+ /* Test for polling API */
+ #ifdef __linux__
+ #define HAVE_EPOLL 1
+@@ -113,8 +128,8 @@
+ #endif
+ 
+ /* Detect for pipe2() */
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(OpenBSD5_7) || \
+-    (defined(__DragonFly__) && __DragonFly_version >= 400106) ||         \
++#if defined(__linux__) || defined(__FreeBSD__) || defined(OpenBSD5_7) || defined(__QNX__) || \
++    (defined(__DragonFly__) && __DragonFly_version >= 400106) ||                             \
+     (defined(__NetBSD__) && (defined(NetBSD6_0) || __NetBSD_Version__ >= 600000000))
+ #define HAVE_PIPE2 1
+ #endif
+@@ -344,6 +359,9 @@ void setproctitle(const char *fmt, ...);
+ #elif defined __HAIKU__
+ #include <kernel/OS.h>
+ #define valkey_set_thread_title(name) rename_thread(find_thread(0), name)
++#elif defined __QNX__
++#include <pthread.h>
++#define valkey_set_thread_title(name) pthread_setname_np(pthread_self(), name)
+ #else
+ #if (defined __APPLE__ && defined(MAC_OS_X_VERSION_MAX_ALLOWED) && MAC_OS_X_VERSION_MAX_ALLOWED >= 1070)
+ int pthread_setname_np(const char *name);
+diff --git a/src/endianconv.h b/src/endianconv.h
+index 71a28a7..6a88c82 100644
+--- a/src/endianconv.h
++++ b/src/endianconv.h
+@@ -19,6 +19,13 @@
+  *         ret
+  */
+ 
++#ifdef __QNX__
++/* QNX's <net/netbyte.h> defines these names as macros. */
++#undef bswap16
++#undef bswap32
++#undef bswap64
++#endif
++
+ static inline uint16_t bswap16(uint16_t x) {
+     return ((x & 0xFF00U) >> 8) |
+            ((x & 0x00FFU) << 8);
+diff --git a/src/fmacros.h b/src/fmacros.h
+index 6a46090..00f7f5a 100644
+--- a/src/fmacros.h
++++ b/src/fmacros.h
+@@ -56,6 +56,14 @@
+  * On NetBSD, _XOPEN_SOURCE undefines _NETBSD_SOURCE and
+  * thus hides inet_aton, etc.
+  */
++#elif defined(__QNX__)
++/*
++ * QNX's <sys/platform.h> rejects _XOPEN_SOURCE without a version, and a
++ * versioned one hides the BSD and QNX calls. _QNX_SOURCE exposes everything.
++ */
++#ifndef _QNX_SOURCE
++#define _QNX_SOURCE
++#endif
+ #elif !defined(__NetBSD__)
+ #define _XOPEN_SOURCE
+ #endif
+diff --git a/src/listpack.c b/src/listpack.c
+index 87d3b1b..ae474d0 100644
+--- a/src/listpack.c
++++ b/src/listpack.c
+@@ -1694,6 +1694,9 @@ lpNextRandom(unsigned char *lp, unsigned char *p, unsigned int *index, unsigned
+      * equally likely to be picked. */
+     unsigned int i = *index;
+     unsigned int total_size = lpLength(lp);
++    /* Nothing left to pick. Without this, an element is still picked whenever
++     * rand() returns 0, because 0 <= 0 below. */
++    if (remaining == 0) return NULL;
+     while (i < total_size && p != NULL) {
+         if (even_only && i % 2 != 0) {
+             p = lpNext(lp, p);
+diff --git a/src/module.c b/src/module.c
+index 9328c1c..2a53256 100644
+--- a/src/module.c
++++ b/src/module.c
+@@ -9592,6 +9592,15 @@ void VM_ThreadSafeContextUnlock(ValkeyModuleCtx *ctx) {
+     moduleReleaseGIL();
+ }
+ 
++/* A QNX mutex stays owned by the thread that locked it: after fork() the
++ * child can neither unlock nor lock it (unlock fails with EPERM). The GIL is
++ * locked from startup, before daemonize() forks, so the daemon starts it
++ * over with a new lock held by its own main thread. */
++void moduleReinitGILAfterFork(void) {
++    pthread_mutex_init(&moduleGIL, NULL);
++    pthread_mutex_lock(&moduleGIL);
++}
++
+ void moduleAcquireGIL(void) {
+     pthread_mutex_lock(&moduleGIL);
+ }
+diff --git a/src/module.h b/src/module.h
+index f1b1bc0..e6fb84e 100644
+--- a/src/module.h
++++ b/src/module.h
+@@ -207,6 +207,7 @@ void moduleHandleBlockedClients(void);
+ void moduleBlockedClientTimedOut(client *c, int from_module);
+ void modulePipeReadable(aeEventLoop *el, int fd, void *privdata, int mask);
+ size_t moduleCount(void);
++void moduleReinitGILAfterFork(void);
+ void moduleAcquireGIL(void);
+ int moduleTryAcquireGIL(void);
+ void moduleReleaseGIL(void);
+diff --git a/src/modules/lua/script_lua.c b/src/modules/lua/script_lua.c
+index 3519b85..1e11a33 100644
+--- a/src/modules/lua/script_lua.c
++++ b/src/modules/lua/script_lua.c
+@@ -766,7 +766,7 @@ static void luaProcessReplyError(const char *err, lua_State *lua) {
+             const char *err_prefix = "ACL failure in script: ";
+             size_t err_len = strlen(err_prefix) + strlen(err + strlen("NOPERM ")) + 1;
+             char *err_msg = ValkeyModule_Alloc(err_len * sizeof(char));
+-            bzero(err_msg, err_len);
++            memset(err_msg, 0, err_len);
+             strcpy(err_msg, err_prefix);
+             strcat(err_msg, err + strlen("NOPERM "));
+             luaPushError(lua, err_msg);
+diff --git a/src/pqsort.c b/src/pqsort.c
+index 31729cf..2017d14 100644
+--- a/src/pqsort.c
++++ b/src/pqsort.c
+@@ -46,6 +46,7 @@ static inline char	*med3 (char *, char *, char *,
+     int (*)(const void *, const void *));
+ static inline void	 swapfunc (char *, char *, size_t, int);
+ 
++#undef min /* QNX's <stdlib.h> defines one */
+ #define min(a, b)	(a) < (b) ? a : b
+ 
+ /*
+diff --git a/src/server.c b/src/server.c
+index 05f80cf..5eda467 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -7366,6 +7366,9 @@ void daemonize(void) {
+ 
+     if (valkey_fork() != 0) exit(0); /* parent exits */
+     setsid();                        /* create a new session */
++#ifdef __QNX__
++    moduleReinitGILAfterFork();
++#endif
+ 
+     /* Every output goes to /dev/null. If the server is daemonized but
+      * the 'logfile' is set to 'stdout' in the configuration file
+diff --git a/src/server.h b/src/server.h
+index f192d69..276762f 100644
+--- a/src/server.h
++++ b/src/server.h
+@@ -1755,6 +1755,10 @@ typedef struct rdbSaveInfo {
+ 
+ #define RDB_SAVE_INFO_INIT {-1, 0, "0000000000000000000000000000000000000000", -1}
+ 
++#ifdef __QNX__
++/* QNX's <malloc.h>, which its <stdlib.h> includes, has a struct of this name. */
++#define malloc_stats valkey_malloc_stats
++#endif
+ struct malloc_stats {
+     size_t zmalloc_used;
+     size_t process_rss;
+diff --git a/src/util.c b/src/util.c
+index b34e641..4ba2d3c 100644
+--- a/src/util.c
++++ b/src/util.c
+@@ -982,6 +982,112 @@ int trimDoubleString(char *buf, size_t len) {
+     return len;
+ }
+ 
++#if defined(__QNX__) || defined(LD2STRING_EXACT_FIXED)
++#include <float.h>
++
++/* Exact "%.17Lf".
++ *
++ * QNX libc prints a long double with "%Lf" correctly only up to about 21
++ * significant digits and pads the rest with zeroes, so "%.17Lf" loses the low
++ * digits of anything at or above 100000. INCRBYFLOAT and HINCRBYFLOAT replies
++ * are produced with that format and must be the exact decimal expansion.
++ *
++ * The value is mantissa * 2^shift with an integer mantissa. Multiply the
++ * mantissa by 10^17, apply the shift (rounding half to even when it is a right
++ * shift, as "%.17Lf" does in the default rounding mode), and print the
++ * resulting integer with a decimal point before its last 17 digits. Works for
++ * any binary long double format (64, 80 and 128 bits).
++ *
++ * Returns the length written, or -1 if buf is too small. */
++#define LD_FIXED17_WORDS ((LDBL_MAX_EXP + LDBL_MANT_DIG + 64) / 32 + 4)
++static int ld2stringFixed17(char *buf, size_t len, long double value) {
++    uint32_t big[LD_FIXED17_WORDS]; /* Little endian, base 2^32. */
++    char digits[LD_FIXED17_WORDS * 10 + 20];
++    int words = (LDBL_MANT_DIG + 31) / 32, n = words, nd = 0, shift, i, e;
++    int neg = signbit(value) != 0;
++    long double m = frexpl(neg ? -value : value, &e);
++    uint64_t carry;
++
++    memset(big, 0, sizeof(big));
++    for (i = words - 1; i >= 0; i--) {
++        m = ldexpl(m, 32);
++        big[i] = (uint32_t)m;
++        m -= big[i];
++    }
++    shift = e - 32 * words;
++
++    /* Times 10^17, as 10^9 * 10^8 so each factor fits in 32 bits. */
++    for (int pass = 0; pass < 2; pass++) {
++        uint32_t f = pass ? 100000000U : 1000000000U;
++        carry = 0;
++        for (i = 0; i < n; i++) {
++            carry += (uint64_t)big[i] * f;
++            big[i] = (uint32_t)carry;
++            carry >>= 32;
++        }
++        if (carry) big[n++] = (uint32_t)carry;
++    }
++
++    if (shift >= 0) {
++        int ws = shift / 32, bs = shift % 32;
++        for (i = n - 1; i >= 0; i--) {
++            uint64_t v = (uint64_t)big[i] << bs;
++            big[i] = 0;
++            big[i + ws + 1] |= (uint32_t)(v >> 32);
++            big[i + ws] |= (uint32_t)v;
++        }
++        n += ws + 1;
++    } else {
++        int r = -shift, ws = r / 32, bs = r % 32, half = 0, sticky = 0;
++        if (r > 32 * n) {
++            memset(big, 0, sizeof(big)); /* Less than half a unit: rounds to 0. */
++        } else {
++            int hb = r - 1; /* Index of the first bit shifted out. */
++            half = (big[hb / 32] >> (hb % 32)) & 1;
++            for (i = 0; i < hb / 32; i++) sticky |= big[i] != 0;
++            sticky |= (big[hb / 32] & ((1U << (hb % 32)) - 1)) != 0;
++            for (i = 0; i < n; i++) {
++                uint64_t v = i + ws < n ? big[i + ws] : 0;
++                if (i + ws + 1 < n) v |= (uint64_t)big[i + ws + 1] << 32;
++                big[i] = (uint32_t)(v >> bs);
++            }
++            if (half && (sticky || (big[0] & 1))) {
++                for (i = 0; i < n && ++big[i] == 0; i++);
++                if (i == n) big[n++] = 1;
++            }
++        }
++    }
++    while (n > 0 && big[n - 1] == 0) n--;
++
++    /* To decimal, least significant digit first, nine digits per division. */
++    while (n > 0) {
++        uint32_t chunk;
++        carry = 0;
++        for (i = n - 1; i >= 0; i--) {
++            carry = (carry << 32) | big[i];
++            big[i] = (uint32_t)(carry / 1000000000U);
++            carry %= 1000000000U;
++        }
++        chunk = (uint32_t)carry;
++        while (n > 0 && big[n - 1] == 0) n--;
++        for (i = 0; i < 9 && (n > 0 || chunk != 0); i++) {
++            digits[nd++] = '0' + chunk % 10;
++            chunk /= 10;
++        }
++    }
++    while (nd < 18) digits[nd++] = '0'; /* At least "0." and 17 decimals. */
++
++    if ((size_t)(neg + nd + 1) + 1 > len) return -1;
++    i = 0;
++    if (neg) buf[i++] = '-';
++    while (nd > 17) buf[i++] = digits[--nd];
++    buf[i++] = '.';
++    while (nd > 0) buf[i++] = digits[--nd];
++    buf[i] = '\0';
++    return i;
++}
++#endif
++
+ /* Create a string object from a long double.
+  * If mode is humanfriendly it does not use exponential format and trims trailing
+  * zeroes at the end (may result in loss of precision).
+@@ -1029,8 +1135,13 @@ int ld2string(char *buf, size_t len, long double value, ld2string_mode mode) {
+              * way that is "non surprising" for the user (that is, most small
+              * decimal numbers will be represented in a way that when converted
+              * back into a string are exactly the same as what the user typed.) */
++#if defined(__QNX__) || defined(LD2STRING_EXACT_FIXED)
++            l = ld2stringFixed17(buf, len, value);
++            if (l < 0) goto err; /* No room. */
++#else
+             l = snprintf(buf, len, "%.17Lf", value);
+             if (l + 1 > len) goto err; /* No room. */
++#endif
+             /* Now remove trailing zeroes after the '.' */
+             if (strchr(buf, '.') != NULL) {
+                 char *p = buf + l - 1;
+@@ -1315,7 +1426,7 @@ sds getAbsolutePath(char *filename) {
+  * i.e timezone variables are linux specific.
+  */
+ long getTimeZone(void) {
+-#if defined(__linux__) || defined(__sun)
++#if defined(__linux__) || defined(__sun) || defined(__QNX__)
+     return timezone;
+ #else
+     struct timezone tz;
