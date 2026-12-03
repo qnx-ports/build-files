@@ -65,13 +65,24 @@ OPENPLC_LIBS = -lpython3.13 -lsocket
 ifndef NO_TARGET_OVERRIDE
 $(NAME)_all: plc_main
 
-build/%.o: $(OPENPLC_SRC)/%.c
-	@mkdir -p $(dir $@)
-	$(OPENPLC_CC) $(OPENPLC_CPPFLAGS) $(OPENPLC_FLAGS) -std=gnu11 -c $< -o $@
+#Rebuild when a header changes (dependency files) or when the compile flags
+#change, for example OPENPLC_RUN_DIR (build/flags.txt).
+OPENPLC_DEPS = -Wp,-MMD,$(@:.o=.d),-MP,-MT,$@
+OPENPLC_BUILD_FLAGS := $(OPENPLC_CC) $(OPENPLC_CXX) $(OPENPLC_CPPFLAGS) $(OPENPLC_FLAGS)
+ifneq ($(file <build/flags.txt),$(OPENPLC_BUILD_FLAGS))
+$(shell mkdir -p build)
+$(file >build/flags.txt,$(OPENPLC_BUILD_FLAGS))
+endif
 
-build/%.o: $(OPENPLC_SRC)/%.cpp
+build/%.o: $(OPENPLC_SRC)/%.c build/flags.txt
 	@mkdir -p $(dir $@)
-	$(OPENPLC_CXX) $(OPENPLC_CPPFLAGS) $(OPENPLC_FLAGS) -std=gnu++17 -c $< -o $@
+	$(OPENPLC_CC) $(OPENPLC_CPPFLAGS) $(OPENPLC_FLAGS) $(OPENPLC_DEPS) -std=gnu11 -c $< -o $@
+
+build/%.o: $(OPENPLC_SRC)/%.cpp build/flags.txt
+	@mkdir -p $(dir $@)
+	$(OPENPLC_CXX) $(OPENPLC_CPPFLAGS) $(OPENPLC_FLAGS) $(OPENPLC_DEPS) -std=gnu++17 -c $< -o $@
+
+-include $(OPENPLC_OBJS:.o=.d)
 
 $(OPENPLC_OBJS): | patches_applied
 
