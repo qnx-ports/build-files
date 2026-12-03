@@ -3,7 +3,7 @@ QCONFIG=qconfig.mk
 endif
 include $(QCONFIG)
 
-NAME=libevent
+NAME=check
 
 QNX_PROJECT_ROOT ?= $(PRODUCT_ROOT)/../../check
 
@@ -32,21 +32,17 @@ ALL_DEPENDENCIES = check_all
 
 include $(MKFILES_ROOT)/qtargets.mk
 
-#Headers from INSTALL_ROOT need to be made available by default
-#because CMake and pkg-config do not necessary add it automatically
-#if the include path is "default"
-CFLAGS += -I$(INSTALL_ROOT)/$(PREFIX)/include
-LDFLAGS += -lsocket -lregex
+#regcomp()/regexec() are in libregex; they enable check's regex based tests
+LDFLAGS += -lregex
 
 CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
-             -DCMAKE_INSTALL_PREFIX=$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX) \
+             -DCMAKE_INSTALL_PREFIX=$(PREFIX) \
              -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) \
-             -DCMAKE_SYSTEM_PROCESSOR=$(CPUVARDIR) \
+             -DCMAKE_SYSTEM_PROCESSOR=$(CPU) \
              -DCMAKE_C_COMPILER_TARGET=gcc_nto$(CPUVARDIR) \
              -DCMAKE_CXX_COMPILER_TARGET=gcc_nto$(CPUVARDIR) \
              -DEXTRA_CMAKE_C_FLAGS="$(CFLAGS)" \
              -DEXTRA_CMAKE_CXX_FLAGS="$(CXXFLAGS)" \
-             -DEXTRA_CMAKE_ASM_FLAGS="$(FLAGS)" \
              -DEXTRA_CMAKE_LINKER_FLAGS="$(LDFLAGS)" \
              -DBUILD_TESTING=$(BUILD_TESTING)
 
@@ -58,7 +54,7 @@ check_all:
 
 install: check_all
 	@echo Installing...
-	@cd build && make VERBOSE=1 install all $(MAKE_ARGS)
+	@cd build && make VERBOSE=1 install all DESTDIR=$(INSTALL_ROOT)/$(CPUVARDIR) $(MAKE_ARGS)
 	@echo Done.
 
 clean:
