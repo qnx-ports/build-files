@@ -210,17 +210,79 @@ index f192d69..276762f 100644
  struct malloc_stats {
      size_t zmalloc_used;
      size_t process_rss;
+diff --git a/src/unit/test_util.cpp b/src/unit/test_util.cpp
+index 63a0fe4..f68fcc5 100644
+--- a/src/unit/test_util.cpp
++++ b/src/unit/test_util.cpp
+@@ -6,7 +6,10 @@
+ 
+ #include "generated_wrappers.hpp"
+ 
++#include <cfloat>
+ #include <climits>
++#include <cmath>
++#include <cstdio>
+ #include <cstring>
+ #include <sys/mman.h>
+ #include <unistd.h>
+@@ -201,6 +204,49 @@ TEST_F(UtilTest, TestLd2string) {
+     ASSERT_TRUE(!strcmp(buf, "nan"));
+ }
+ 
++TEST_F(UtilTest, TestLd2stringFixed17) {
++    static char buf[MAX_LONG_DOUBLE_CHARS];
++
++    /* Exact ties round half to even, whatever the long double format. */
++    ASSERT_EQ(ld2stringFixed17(buf, sizeof(buf), ldexpl(1, -18)), 19);
++    ASSERT_STREQ(buf, "0.00000381469726562");
++    ASSERT_EQ(ld2stringFixed17(buf, sizeof(buf), ldexpl(3, -18)), 19);
++    ASSERT_STREQ(buf, "0.00001144409179688");
++    ASSERT_EQ(ld2stringFixed17(buf, sizeof(buf), -123456.5L), 25);
++    ASSERT_STREQ(buf, "-123456.50000000000000000");
++
++    /* No room: nothing is written, and ld2string() reports it with 0. */
++    ASSERT_EQ(ld2stringFixed17(buf, 8, 123456.5L), -1);
++    ASSERT_EQ(ld2string(buf, 8, 123456.5L, LD_STR_HUMAN), 0);
++    ASSERT_STREQ(buf, "");
++
++#if !defined(__QNX__)
++    /* Elsewhere libc prints "%.17Lf" exactly; QNX libc is why this exists. */
++    static char want[MAX_LONG_DOUBLE_CHARS];
++    long double values[] = {0.0L, -0.0L, 0.1L, 1e17L, LDBL_MAX, -LDBL_MAX, LDBL_MIN, LDBL_MIN / 4, LDBL_EPSILON};
++    /* Valgrind runs x87 long doubles at double precision: LDBL_MAX becomes
++     * inf and 0.1L is rounded, so these only match libc natively. */
++    if (!valgrind) {
++        for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
++            int n = snprintf(want, sizeof(want), "%.17Lf", values[i]);
++            ASSERT_EQ(ld2stringFixed17(buf, sizeof(buf), values[i]), n);
++            ASSERT_STREQ(buf, want);
++        }
++    }
++    unsigned long long x = 88172645463325252ULL;
++    for (int i = 0; i < 20000; i++) {
++        x ^= x << 13;
++        x ^= x >> 7;
++        x ^= x << 17;
++        long double v = ldexpl((long double)(x >> 11), (int)(x % 160) - 120);
++        if (x & 1) v = -v;
++        int n = snprintf(want, sizeof(want), "%.17Lf", v);
++        ASSERT_EQ(ld2stringFixed17(buf, sizeof(buf), v), n);
++        ASSERT_STREQ(buf, want);
++    }
++#endif
++}
++
+ TEST_F(UtilTest, TestFixedpointD2string) {
+     char buf[32];
+     double v;
 diff --git a/src/util.c b/src/util.c
-index b34e641..4ba2d3c 100644
+index b34e641..3c57657 100644
 --- a/src/util.c
 +++ b/src/util.c
-@@ -982,6 +982,112 @@ int trimDoubleString(char *buf, size_t len) {
+@@ -982,6 +982,108 @@ int trimDoubleString(char *buf, size_t len) {
      return len;
  }
  
-+#if defined(__QNX__) || defined(LD2STRING_EXACT_FIXED)
-+#include <float.h>
-+
 +/* Exact "%.17Lf".
 + *
 + * QNX libc prints a long double with "%Lf" correctly only up to about 21
@@ -236,7 +298,7 @@ index b34e641..4ba2d3c 100644
 + *
 + * Returns the length written, or -1 if buf is too small. */
 +#define LD_FIXED17_WORDS ((LDBL_MAX_EXP + LDBL_MANT_DIG + 64) / 32 + 4)
-+static int ld2stringFixed17(char *buf, size_t len, long double value) {
++int ld2stringFixed17(char *buf, size_t len, long double value) {
 +    uint32_t big[LD_FIXED17_WORDS]; /* Little endian, base 2^32. */
 +    char digits[LD_FIXED17_WORDS * 10 + 20];
 +    int words = (LDBL_MANT_DIG + 31) / 32, n = words, nd = 0, shift, i, e;
@@ -322,18 +384,20 @@ index b34e641..4ba2d3c 100644
 +    buf[i] = '\0';
 +    return i;
 +}
-+#endif
 +
  /* Create a string object from a long double.
   * If mode is humanfriendly it does not use exponential format and trims trailing
   * zeroes at the end (may result in loss of precision).
-@@ -1029,8 +1135,13 @@ int ld2string(char *buf, size_t len, long double value, ld2string_mode mode) {
+@@ -1029,8 +1131,16 @@ int ld2string(char *buf, size_t len, long double value, ld2string_mode mode) {
               * way that is "non surprising" for the user (that is, most small
               * decimal numbers will be represented in a way that when converted
               * back into a string are exactly the same as what the user typed.) */
 +#if defined(__QNX__) || defined(LD2STRING_EXACT_FIXED)
-+            l = ld2stringFixed17(buf, len, value);
-+            if (l < 0) goto err; /* No room. */
++        {
++            int fixed_len = ld2stringFixed17(buf, len, value);
++            if (fixed_len < 0) goto err; /* No room. */
++            l = fixed_len;
++        }
 +#else
              l = snprintf(buf, len, "%.17Lf", value);
              if (l + 1 > len) goto err; /* No room. */
@@ -341,7 +405,7 @@ index b34e641..4ba2d3c 100644
              /* Now remove trailing zeroes after the '.' */
              if (strchr(buf, '.') != NULL) {
                  char *p = buf + l - 1;
-@@ -1315,7 +1426,7 @@ sds getAbsolutePath(char *filename) {
+@@ -1315,7 +1425,7 @@ sds getAbsolutePath(char *filename) {
   * i.e timezone variables are linux specific.
   */
  long getTimeZone(void) {
@@ -350,3 +414,15 @@ index b34e641..4ba2d3c 100644
      return timezone;
  #else
      struct timezone tz;
+diff --git a/src/util.h b/src/util.h
+index cf95ecc..943cd69 100644
+--- a/src/util.h
++++ b/src/util.h
+@@ -92,6 +92,7 @@ int trimDoubleString(char *buf, size_t len);
+ int d2string(char *buf, size_t len, double value);
+ int fixedpoint_d2string(char *dst, size_t dstlen, double dvalue, int fractional_digits);
+ int ld2string(char *buf, size_t len, long double value, ld2string_mode mode);
++int ld2stringFixed17(char *buf, size_t len, long double value);
+ void getHashSeedFromString(unsigned char *seed_array, size_t len, const char *value, size_t value_len);
+ int double2ll(double d, long long *out);
+ int version2num(const char *version);
