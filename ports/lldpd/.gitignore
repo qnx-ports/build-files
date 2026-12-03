@@ -1,0 +1,3 @@
+# configure and the build write into the variant directories
+nto-*/*
+!nto-*/GNUmakefile

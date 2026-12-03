@@ -1,5 +1,9 @@
 name: lldpd
 
+permissions:
+  contents: write
+  checks: write
+
 on:
   workflow_dispatch:
   push:
@@ -16,47 +20,42 @@ on:
       - 'ports/lldpd/**'
 
 jobs:
-
   build:
-    runs-on: self-hosted
+    strategy:
+      matrix:
+        qnx_env: ["710", "800"]
+        version:
+          - { dir: "1.0.22", ref: "qnx-1.0.22_p0" }
+    name: Build lldpd ${{ matrix.version.dir }} for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
     if: |
       (github.event_name == 'workflow_dispatch') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'lldpd'))
     steps:
-    - name: Checkout build-files
-      uses: actions/checkout@v4
-      with:
-        path: build-files
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
 
-    - name: Checkout check
-      uses: actions/checkout@v4
-      with:
-        repository: qnx-ports/lldpd
-        path: lldpd
-        submodules: 'true'
+      # Full history: lldpd derives its version number from the git tags
+      - name: Checkout lldpd
+        uses: actions/checkout@v4
+        with:
+          repository: qnx-ports/lldpd
+          ref: ${{ matrix.version.ref }}
+          path: lldpd
+          submodules: recursive
+          fetch-depth: 0
 
-    - name: Login to GitHub Container Registry
-      uses: docker/login-action@v3
-      with:
-        registry: ghcr.io
-        username: ${{github.actor}}
-        password: ${{secrets.GITHUB_TOKEN}}
-
-    - name: Pull build environment
-      run: |
-        docker pull ghcr.io/qnx-ports/sdp-build-env:latest
-
-    - name: Build lldpd
-      uses: addnab/docker-run-action@v3
-      with:
-        image: ghcr.io/qnx-ports/sdp-build-env:latest
-        options: -v ${{ github.workspace }}:/home/runner/workspace -e MAKEFLAGS=${{ env.MAKEFLAGS }}
+      - name: Build lldpd
         shell: bash
         run: |
-          cd ~/workspace/lldpd
-          ./autogen.sh
-          cd ~/workspace
-          source ~/qnx/800/qnxsdp-env.sh
-          make -C build-files/ports/lldpd
-
+          export PATH=/usr/local/qnx/env/bin:$PATH
+          (cd lldpd && ./autogen.sh)
+          if [[ ${{ matrix.qnx_env }} == 710 ]]; then
+            source ~/qnx/710/qnxsdp-env.sh
+          else
+            source ~/qnx/800/qnxsdp-env.sh
+          fi
+          make -C build-files/ports/lldpd install
