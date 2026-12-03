@@ -50,9 +50,11 @@ OPENPLC_OBJS = $(addprefix build/,$(OPENPLC_C_SRCS:.c=.o) $(OPENPLC_CXX_SRCS:.cp
 
 OPENPLC_CC = qcc -Vgcc_nto$(CPUVARDIR)
 OPENPLC_CXX = q++ -Vgcc_nto$(CPUVARDIR)_cxx
-#The runtime embeds Python for its Python plugins; the SDP ships Python 3.13.
+#The runtime embeds Python for its Python plugins. Use the SDP's Python
+#(3.13 in SDP 8.0.6); PYTHON_VERSION=<x.y> picks another.
+PYTHON_VERSION ?= $(patsubst python%,%,$(notdir $(lastword $(sort $(wildcard $(QNX_TARGET)/usr/include/python3.*)))))
 OPENPLC_CPPFLAGS = -I$(OPENPLC_SRC)/plc_app -I$(OPENPLC_SRC)/plc_app/utils \
-	-I$(QNX_TARGET)/usr/include/python3.13 -D_QNX_SOURCE \
+	-I$(QNX_TARGET)/usr/include/python$(PYTHON_VERSION) -D_QNX_SOURCE \
 	-DOPENPLC_RUN_DIR='"$(OPENPLC_RUN_DIR)"'
 #Same warnings and hardening as upstream, without -Werror.
 OPENPLC_FLAGS = -O2 -fPIC -Wall -Wextra -Wformat -Werror=format-security \
@@ -60,7 +62,7 @@ OPENPLC_FLAGS = -O2 -fPIC -Wall -Wextra -Wformat -Werror=format-security \
 #-Wl,-E exports the runtime's symbols to the PLC program module it dlopen()s
 #(upstream links with -rdynamic).
 OPENPLC_LDFLAGS = -Wl,-E -Wl,--build-id=md5
-OPENPLC_LIBS = -lpython3.13 -lsocket
+OPENPLC_LIBS = -lpython$(PYTHON_VERSION) -lsocket
 
 ifndef NO_TARGET_OVERRIDE
 $(NAME)_all: plc_main
@@ -97,6 +99,8 @@ patches_applied:
 		grep -q __linux__ $(OPENPLC_SRC)/plc_app/utils/utils.c && \
 		grep -q OPENPLC_RUN_DIR $(OPENPLC_SRC)/plc_app/unix_socket.h || \
 		{ echo "Apply ports/openplc-runtime/patches/*.patch to $(QNX_PROJECT_ROOT) first"; exit 1; }
+	@test -n "$(PYTHON_VERSION)" || \
+		{ echo "No Python headers in $(QNX_TARGET)/usr/include: set PYTHON_VERSION"; exit 1; }
 
 install: $(NAME)_all
 	mkdir -p $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/bin

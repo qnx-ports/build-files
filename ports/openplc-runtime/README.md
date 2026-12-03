@@ -16,7 +16,7 @@ Only the core is built. The Python web server, the Python plugins (Modbus, OPC U
 
 `common.mk` sets `OPENPLC_RUN_DIR` to `/var/run/openplc`. To use another directory, pass `OPENPLC_RUN_DIR=<dir>` to `make`.
 
-Upstream builds `plc_main` with CMake, but its `CMakeLists.txt` needs pkg-config's `python3-embed` and links `libdl` and `libpthread`, which QNX does not have. So `common.mk` compiles the same source files with `qcc` and links the SDP's Python 3.13.
+Upstream builds `plc_main` with CMake, but its `CMakeLists.txt` needs pkg-config's `python3-embed` and links `libdl` and `libpthread`, which QNX does not have. So `common.mk` compiles the same source files with `qcc` and links the SDP's Python (3.13 in SDP 8.0.6; `PYTHON_VERSION=<x.y>` picks another).
 
 ## Compile the port for QNX in a Docker container
 
@@ -65,7 +65,7 @@ make -C build-files/ports/openplc-runtime install
 
 ## Run on the target
 
-`plc_main` needs `libc++.so.2` and `libpython3.13.so.1.0` on the target. The default QEMU image from `mkqnximage` has neither, so copy them from `$QNX_TARGET/<cpu>/usr/lib/` and set `LD_LIBRARY_PATH`, or add them to the image.
+`plc_main` needs `libc++.so.2` and the SDP's `libpython3.<x>.so.1.0` (`libpython3.13.so.1.0` in SDP 8.0.6) on the target. The default QEMU image from `mkqnximage` has neither, so copy them from `$QNX_TARGET/<cpu>/usr/lib/` and set `LD_LIBRARY_PATH`, or add them to the image.
 
 `plc_main` works from its current directory, like on Linux: it loads the PLC program from `./build/libplc_*.so` and the plugins listed in `./plugins.conf`.
 
