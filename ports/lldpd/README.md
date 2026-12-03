@@ -18,6 +18,11 @@ Pre-requisite: a QNX license and SDP (`~/.qnx` and `~/qnx800` by default), and
 either Docker or a host with autoconf, automake, libtool, pkg-config, make, gcc
 and git.
 
+lldpd requires the `io-sock` network stack. SDP 8.0 uses it by default. For SDP
+7.1, install the `io-sock` package (`com.qnx.qnx710.target.net.iosock`) with QNX
+Software Center, and run `io-sock` on the target. The build uses it
+automatically.
+
 Optionally, build in the shared Docker image. Set `QNX_SDP_VERSION` if the SDP
 directory in your home directory is not `qnx800`.
 ```bash

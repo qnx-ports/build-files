@@ -31,6 +31,13 @@ function hook_preconfigure {
 	CPPFLAGS="$CPPFLAGS -DSA_RESTART=0"
 	LDFLAGS="$LDFLAGS -L${STAGE_DIR}${PREFIX}/lib -lsocket"
 
+	# SDP 7.1 keeps the io-sock headers and libraries in subdirectories.
+	# They go first, to take precedence over the io-pkt ones.
+	if [ -d "${QNX_TARGET}/${cpudir}/io-sock" ]; then
+		CPPFLAGS="-I${QNX_TARGET}/usr/include/io-sock $CPPFLAGS"
+		LDFLAGS="-L${QNX_TARGET}/${cpudir}/io-sock/lib $LDFLAGS"
+	fi
+
 	DIST_BASE="${PWD}/${NESTED_LEVEL}"
 
 	configure_opts="--srcdir=${DIST_BASE}"
