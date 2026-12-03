@@ -10,7 +10,7 @@ Only the core is built. The Python web server, the Python plugins (Modbus, OPC U
 
 | Patch | Why | Upstream |
 | --- | --- | --- |
-| `0001-sched-other-min-priority` | The state-transition thread asks for `SCHED_OTHER` priority 0. QNX reserves 0 for the idle thread, so `pthread_create()` fails with `EINVAL`. Use `sched_get_priority_min(SCHED_OTHER)`, which is still 0 on Linux. | [openplc-runtime#288](https://github.com/Autonomy-Logic/openplc-runtime/pull/288) |
+| `0001-sched-other-priority` | The state-transition thread asks for `SCHED_OTHER` priority 0. QNX reserves 0 for the idle thread, so `pthread_create()` fails with `EINVAL`. Use 10 on QNX, the priority ordinary threads run at; Linux keeps `sched_get_priority_min(SCHED_OTHER)`, which is 0. | [openplc-runtime#288](https://github.com/Autonomy-Logic/openplc-runtime/pull/288) |
 | `0002-prctl-linux-only` | `<sys/prctl.h>` and `PR_SET_TIMERSLACK` are Linux-only. | [openplc-runtime#287](https://github.com/Autonomy-Logic/openplc-runtime/issues/287) |
 | `0003-run-dir-build-option` | The control socket, the log socket and the watchdog marker are hard-coded under `/run/runtime`, which is not writable on QNX. Adds a build option, `OPENPLC_RUN_DIR`. The default stays `/run/runtime`. | [openplc-runtime#287](https://github.com/Autonomy-Logic/openplc-runtime/issues/287) |
 

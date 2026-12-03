@@ -82,7 +82,9 @@ plc_main: $(OPENPLC_OBJS)
 patches_applied:
 	@test -f $(OPENPLC_SRC)/plc_app/plc_main.c || \
 		{ echo "openplc-runtime source not found at $(QNX_PROJECT_ROOT)"; exit 1; }
-	@grep -q OPENPLC_RUN_DIR $(OPENPLC_SRC)/plc_app/unix_socket.h || \
+	@grep -q __QNXNTO__ $(OPENPLC_SRC)/plc_app/unix_socket.c && \
+		grep -q __linux__ $(OPENPLC_SRC)/plc_app/utils/utils.c && \
+		grep -q OPENPLC_RUN_DIR $(OPENPLC_SRC)/plc_app/unix_socket.h || \
 		{ echo "Apply ports/openplc-runtime/patches/*.patch to $(QNX_PROJECT_ROOT) first"; exit 1; }
 
 install: $(NAME)_all

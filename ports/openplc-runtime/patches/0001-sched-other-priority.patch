@@ -1,0 +1,68 @@
+From 3c421a82adb2601fb72db5328c655afdb1656f08 Mon Sep 17 00:00:00 2001
+From: Kaung Zin Hein <83657429+Zen-cronic@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:10:39 -0500
+Subject: [PATCH 1/3] fix(core): give SCHED_OTHER threads a priority QNX accepts
+
+The transition worker (unix_socket.c) and the EtherCAT relay's
+drop_relay_priority() set SCHED_OTHER with sched_priority 0. POSIX
+leaves the valid range to sched_get_priority_min/max. It is 0..0 on
+Linux, but QNX reserves priority 0 for its idle thread, so
+pthread_create() for the transition worker fails with EINVAL there.
+
+QNX schedules SCHED_OTHER by fixed priority and starts ordinary
+threads at 10. Its minimum, 1, would leave these threads below every
+other thread, so use 10 on QNX. Elsewhere use
+sched_get_priority_min(SCHED_OTHER), which is 0 on Linux, so nothing
+changes there.
+
+Upstream: https://github.com/Autonomy-Logic/openplc-runtime/pull/288
+---
+ .../drivers/plugins/native/ethercat/ethercat_plugin.c    | 9 +++++++--
+ core/src/plc_app/unix_socket.c                           | 9 ++++++++-
+ 2 files changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c b/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c
+index ce9c199..c3fd17f 100644
+--- a/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c
++++ b/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c
+@@ -289,10 +289,15 @@ static void link_down(bool stop_bus)
+     g_linked = false;
+ }
+ 
+-/* Link setup (JSON parsing, allocation, blocking calls) runs at normal scheduling. */
++/* Link setup (JSON parsing, allocation, blocking calls) runs at normal scheduling:
++ * SCHED_OTHER at the ordinary priority, 0 on Linux and 10 on QNX (see unix_socket.c). */
+ static void drop_relay_priority(void)
+ {
+-    struct sched_param sp = { .sched_priority = 0 };
++#ifdef __QNXNTO__
++    struct sched_param sp = { .sched_priority = 10 };
++#else
++    struct sched_param sp = { .sched_priority = sched_get_priority_min(SCHED_OTHER) };
++#endif
+     int rc = pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+     if (rc != 0)
+         plugin_logger_warn(&g_logger, "relay: cannot return to SCHED_OTHER: %s", strerror(rc));
+diff --git a/core/src/plc_app/unix_socket.c b/core/src/plc_app/unix_socket.c
+index c4298ba..199aad0 100644
+--- a/core/src/plc_app/unix_socket.c
++++ b/core/src/plc_app/unix_socket.c
+@@ -124,7 +124,14 @@ static bool spawn_transition_worker(PLCState target)
+         free(arg);
+         return false;
+     }
+-    struct sched_param sp = {.sched_priority = 0};
++    /* Ordinary SCHED_OTHER priority. Linux has one, 0. QNX schedules SCHED_OTHER
++     * by fixed priority and starts ordinary threads at 10; its minimum, 1, would
++     * leave the worker below every other thread. */
++#ifdef __QNXNTO__
++    struct sched_param sp = {.sched_priority = 10};
++#else
++    struct sched_param sp = {.sched_priority = sched_get_priority_min(SCHED_OTHER)};
++#endif
+     if (pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED) != 0 ||
+         pthread_attr_setschedpolicy(&attr, SCHED_OTHER) != 0 ||
+         pthread_attr_setschedparam(&attr, &sp) != 0)
+-- 
+2.43.0
+
