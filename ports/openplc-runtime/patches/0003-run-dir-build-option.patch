@@ -1,0 +1,68 @@
+From ab7c839163b68b21753691b1f3775384945e9487 Mon Sep 17 00:00:00 2001
+From: Kaung Zin Hein <83657429+Zen-cronic@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 22:12:49 -0500
+Subject: [PATCH 3/3] feat(core): make the run directory a build option
+ (OPENPLC_RUN_DIR)
+
+The core hard-codes /run/runtime for its control socket, log socket and
+watchdog fault marker. Some targets have no writable /run (the QNX root
+file system is read-only). Let the build set OPENPLC_RUN_DIR, the way
+hmi_host.c already lets it set HMI_SOCKET_DIR. The default stays
+/run/runtime, so nothing changes unless it is set.
+---
+ core/src/plc_app/task_policy.h | 5 ++++-
+ core/src/plc_app/unix_socket.h | 5 ++++-
+ core/src/plc_app/utils/log.h   | 5 ++++-
+ 3 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/core/src/plc_app/task_policy.h b/core/src/plc_app/task_policy.h
+index e271cf3..6302ba7 100644
+--- a/core/src/plc_app/task_policy.h
++++ b/core/src/plc_app/task_policy.h
+@@ -52,7 +52,10 @@ extern "C"
+ 
+ /* Written before the watchdog exit and consumed at the next boot, which then
+  * starts in safe mode reporting ERROR even when the exit code was not seen. */
+-#define PLC_WATCHDOG_FAULT_MARKER "/run/runtime/watchdog_fault"
++#ifndef OPENPLC_RUN_DIR
++#define OPENPLC_RUN_DIR "/run/runtime"
++#endif
++#define PLC_WATCHDOG_FAULT_MARKER OPENPLC_RUN_DIR "/watchdog_fault"
+ 
+ /* Fault context written into the marker when the safe-mode boot's outputs-off
+  * itself hangs; the next boot then skips it instead of looping. */
+diff --git a/core/src/plc_app/unix_socket.h b/core/src/plc_app/unix_socket.h
+index bb74a1c..0961148 100644
+--- a/core/src/plc_app/unix_socket.h
++++ b/core/src/plc_app/unix_socket.h
+@@ -8,7 +8,10 @@
+ 
+ #include "plc_state_manager.h"
+ 
+-#define SOCKET_PATH "/run/runtime/plc_runtime.socket"
++#ifndef OPENPLC_RUN_DIR
++#define OPENPLC_RUN_DIR "/run/runtime"
++#endif
++#define SOCKET_PATH OPENPLC_RUN_DIR "/plc_runtime.socket"
+ #define COMMAND_BUFFER_SIZE 8192
+ #define MAX_RESPONSE_SIZE 65536
+ #define MAX_CLIENTS 1
+diff --git a/core/src/plc_app/utils/log.h b/core/src/plc_app/utils/log.h
+index 65621b7..eae9c78 100644
+--- a/core/src/plc_app/utils/log.h
++++ b/core/src/plc_app/utils/log.h
+@@ -10,7 +10,10 @@
+ extern "C" {
+ #endif
+ 
+-#define LOG_SOCKET_PATH "/run/runtime/log_runtime.socket"
++#ifndef OPENPLC_RUN_DIR
++#define OPENPLC_RUN_DIR "/run/runtime"
++#endif
++#define LOG_SOCKET_PATH OPENPLC_RUN_DIR "/log_runtime.socket"
+ 
+ typedef enum {
+     LOG_LEVEL_DEBUG,
+-- 
+2.43.0
+

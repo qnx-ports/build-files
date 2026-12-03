@@ -1,0 +1,46 @@
+From 7de4e70e652ab5e7e990ad4ed917af5493adbdb7 Mon Sep 17 00:00:00 2001
+From: Kaung Zin Hein <83657429+Zen-cronic@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 22:12:41 -0500
+Subject: [PATCH 2/3] fix(core): build the prctl timer-slack call on Linux only
+
+<sys/prctl.h> and PR_SET_TIMERSLACK are Linux-only, so utils.c does not
+compile on other POSIX systems such as QNX. Guard the include and the
+call with __linux__. Nothing changes on Linux.
+---
+ core/src/plc_app/utils/utils.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/core/src/plc_app/utils/utils.c b/core/src/plc_app/utils/utils.c
+index e338963..6d2275b 100644
+--- a/core/src/plc_app/utils/utils.c
++++ b/core/src/plc_app/utils/utils.c
+@@ -19,7 +19,9 @@
+ #if !defined(__CYGWIN__) && !defined(__MSYS__)
+ #include <sched.h>
+ #include <sys/mman.h>
++#ifdef __linux__
+ #include <sys/prctl.h>
++#endif
+ #define HAS_REALTIME_FEATURES 1
+ #else
+ #define HAS_REALTIME_FEATURES 0
+@@ -98,6 +100,8 @@ void set_realtime_priority(void)
+ 
+     // Default timer slack (50us) directly becomes wake-up jitter on
+     // clock_nanosleep(TIMER_ABSTIME). PR_SET_TIMERSLACK is per-thread.
++    // prctl() is Linux-only; other POSIX systems (e.g. QNX) have no timer slack.
++#ifdef __linux__
+     if (prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0) != 0)
+     {
+         log_warn("PR_SET_TIMERSLACK failed: %s", strerror(errno));
+@@ -106,6 +110,7 @@ void set_realtime_priority(void)
+     {
+         log_info("Timer slack reduced to 1ns for PLC thread");
+     }
++#endif
+ #else
+     // Real-time scheduling not available on MSYS2/Cygwin
+     log_info("Real-time scheduling not available on this platform");
+-- 
+2.43.0
+

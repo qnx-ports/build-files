@@ -1,0 +1,49 @@
+From 2b2cb1f26407f9e96bcf1af780ca33b4e853c2ff Mon Sep 17 00:00:00 2001
+From: Kaung Zin Hein <83657429+Zen-cronic@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 21:51:13 -0500
+Subject: [PATCH 1/3] fix(core): drop to the lowest SCHED_OTHER priority
+ instead of 0
+
+The transition worker (unix_socket.c) and the EtherCAT relay's
+drop_relay_priority() set SCHED_OTHER with sched_priority 0. POSIX
+leaves the valid range to sched_get_priority_min/max. It is 0..0 on
+Linux, but QNX reserves priority 0 for its idle thread, so
+pthread_create() for the transition worker fails with EINVAL there.
+
+Use sched_get_priority_min(SCHED_OTHER). It returns 0 on Linux, so
+nothing changes there.
+---
+ core/src/drivers/plugins/native/ethercat/ethercat_plugin.c | 2 +-
+ core/src/plc_app/unix_socket.c                             | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c b/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c
+index ce9c199..f5a861e 100644
+--- a/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c
++++ b/core/src/drivers/plugins/native/ethercat/ethercat_plugin.c
+@@ -292,7 +292,7 @@ static void link_down(bool stop_bus)
+ /* Link setup (JSON parsing, allocation, blocking calls) runs at normal scheduling. */
+ static void drop_relay_priority(void)
+ {
+-    struct sched_param sp = { .sched_priority = 0 };
++    struct sched_param sp = { .sched_priority = sched_get_priority_min(SCHED_OTHER) };
+     int rc = pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+     if (rc != 0)
+         plugin_logger_warn(&g_logger, "relay: cannot return to SCHED_OTHER: %s", strerror(rc));
+diff --git a/core/src/plc_app/unix_socket.c b/core/src/plc_app/unix_socket.c
+index c4298ba..012aae0 100644
+--- a/core/src/plc_app/unix_socket.c
++++ b/core/src/plc_app/unix_socket.c
+@@ -124,7 +124,8 @@ static bool spawn_transition_worker(PLCState target)
+         free(arg);
+         return false;
+     }
+-    struct sched_param sp = {.sched_priority = 0};
++    /* Lowest valid SCHED_OTHER priority: 0 on Linux; QNX reserves 0 for its idle thread. */
++    struct sched_param sp = {.sched_priority = sched_get_priority_min(SCHED_OTHER)};
+     if (pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED) != 0 ||
+         pthread_attr_setschedpolicy(&attr, SCHED_OTHER) != 0 ||
+         pthread_attr_setschedparam(&attr, &sp) != 0)
+-- 
+2.43.0
+
