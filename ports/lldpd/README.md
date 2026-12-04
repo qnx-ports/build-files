@@ -18,10 +18,7 @@ Pre-requisite: a QNX license and SDP (`~/.qnx` and `~/qnx800` by default), and
 either Docker or a host with autoconf, automake, libtool, pkg-config, make, gcc
 and git.
 
-lldpd requires the `io-sock` network stack. SDP 8.0 uses it by default. For SDP
-7.1, install the `io-sock` package (`com.qnx.qnx710.target.net.iosock`) with QNX
-Software Center, and run `io-sock` on the target. The build uses it
-automatically.
+Only QNX SDP 8.0 is supported.
 
 Optionally, build in the shared Docker image. Set `QNX_SDP_VERSION` if the SDP
 directory in your home directory is not `qnx800`.
@@ -108,4 +105,5 @@ build-files/ports/lldpd/consumer-test/build.sh <aarch64le|x86_64> <install dir> 
   automatically.
 - QNX has no `/etc/os-release`, so no OS release information is detected.
 - The Linux integration tests in `tests/integration` do not apply.
+- Interface descriptions set by lldpd are cut off after 63 characters.
 - Linking `liblldpctl.a` statically also requires `-lsocket`.

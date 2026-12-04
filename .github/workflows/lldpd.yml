@@ -23,9 +23,9 @@ jobs:
   build:
     strategy:
       matrix:
-        qnx_env: ["710", "800"]
+        qnx_env: ["800"]
         version:
-          - { dir: "1.0.22", ref: "qnx-1.0.22_p0" }
+          - { dir: "1.0.22", ref: "qnx-1.0.22_p1" }
     name: Build lldpd ${{ matrix.version.dir }} for QNX ${{ matrix.qnx_env }}
     runs-on: ubuntu-22.04-common
     if: |
@@ -53,9 +53,5 @@ jobs:
         run: |
           export PATH=/usr/local/qnx/env/bin:$PATH
           (cd lldpd && ./autogen.sh)
-          if [[ ${{ matrix.qnx_env }} == 710 ]]; then
-            source ~/qnx/710/qnxsdp-env.sh
-          else
-            source ~/qnx/800/qnxsdp-env.sh
-          fi
+          source ~/qnx/${{ matrix.qnx_env }}/qnxsdp-env.sh
           make -C build-files/ports/lldpd install
