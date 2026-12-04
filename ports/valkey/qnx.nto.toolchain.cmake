@@ -1,0 +1,75 @@
+if("$ENV{QNX_HOST}" STREQUAL "")
+    message(FATAL_ERROR "QNX_HOST environment variable not found. Please set the variable to your host's build tools")
+endif()
+if("$ENV{QNX_TARGET}" STREQUAL "")
+    message(FATAL_ERROR "QNX_TARGET environment variable not found. Please set the variable to the qnx target location")
+endif()
+
+if(CMAKE_HOST_WIN32)
+    set(HOST_EXECUTABLE_SUFFIX ".exe")
+    file(TO_CMAKE_PATH "$ENV{QNX_HOST}" QNX_HOST)
+    file(TO_CMAKE_PATH "$ENV{QNX_TARGET}" QNX_TARGET)
+else()
+    set(QNX_HOST "$ENV{QNX_HOST}")
+    set(QNX_TARGET "$ENV{QNX_TARGET}")
+endif()
+
+message(STATUS "using QNX_HOST ${QNX_HOST}")
+message(STATUS "using QNX_TARGET ${QNX_TARGET}")
+
+set(QNX TRUE)
+
+set(CMAKE_SYSTEM_NAME QNX)
+if(NOT CMAKE_SYSTEM_PROCESSOR)
+    set(CMAKE_SYSTEM_PROCESSOR "x86_64" CACHE STRING "QNX target processor")
+endif()
+set(CMAKE_C_COMPILER ${QNX_HOST}/usr/bin/qcc)
+set(CMAKE_CXX_COMPILER ${QNX_HOST}/usr/bin/q++)
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64le")
+    set(NTO_BINUTILS_PREFIX "ntoaarch64")
+else()
+    set(NTO_BINUTILS_PREFIX "nto${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+set(CMAKE_AR "${QNX_HOST}/usr/bin/${NTO_BINUTILS_PREFIX}-ar${HOST_EXECUTABLE_SUFFIX}" CACHE PATH "archiver")
+set(CMAKE_RANLIB "${QNX_HOST}/usr/bin/${NTO_BINUTILS_PREFIX}-ranlib${HOST_EXECUTABLE_SUFFIX}" CACHE PATH "ranlib")
+
+# QNX libc natively provides POSIX threads and dlopen without -lpthread / -ldl
+set(CMAKE_HAVE_THREADS_LIBRARY 1)
+set(CMAKE_USE_PTHREADS_INIT 1)
+set(CMAKE_THREAD_LIBS_INIT "")
+set(THREADS_PREFER_PTHREAD_FLAG OFF)
+
+if("${GCC_VER}" STREQUAL "")
+    set(GCC_VERSION "" CACHE STRING "gcc_ver")
+else()
+    set(GCC_VERSION "${GCC_VER}," CACHE STRING "gcc_ver")
+endif()
+
+# 使用 COMPILER_TARGET + CMAKE_TRY_COMPILE_PLATFORM_VARIABLES 确保 try_compile 与 sub-project (如 deps/fpconv) 均收到精确 -Vgcc_nto<arch>
+set(CMAKE_C_COMPILER_TARGET "${GCC_VERSION}gcc_nto${CMAKE_SYSTEM_PROCESSOR}" CACHE STRING "QCC C target" FORCE)
+set(CMAKE_CXX_COMPILER_TARGET "${GCC_VERSION}gcc_nto${CMAKE_SYSTEM_PROCESSOR}" CACHE STRING "QCC CXX target" FORCE)
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
+    CMAKE_SYSTEM_PROCESSOR
+    CMAKE_C_COMPILER_TARGET
+    CMAKE_CXX_COMPILER_TARGET
+    GCC_VER
+    EXTRA_CMAKE_C_FLAGS
+    EXTRA_CMAKE_CXX_FLAGS
+    EXTRA_CMAKE_LINKER_FLAGS
+)
+
+set(CMAKE_C_FLAGS_INIT "${EXTRA_CMAKE_C_FLAGS}")
+set(CMAKE_CXX_FLAGS_INIT "${EXTRA_CMAKE_CXX_FLAGS}")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "${EXTRA_CMAKE_LINKER_FLAGS}")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "${EXTRA_CMAKE_LINKER_FLAGS}")
+
+# 兼容 CMake 3.24+ $<LINK_LIBRARY:WHOLE_ARCHIVE,...>（Valkey 静态 Lua 模块所需）
+set(CMAKE_C_LINK_LIBRARY_USING_WHOLE_ARCHIVE_SUPPORTED TRUE)
+set(CMAKE_C_LINK_LIBRARY_USING_WHOLE_ARCHIVE "-Wl,--whole-archive" "<LINK_ITEM>" "-Wl,--no-whole-archive")
+set(CMAKE_CXX_LINK_LIBRARY_USING_WHOLE_ARCHIVE_SUPPORTED TRUE)
+set(CMAKE_CXX_LINK_LIBRARY_USING_WHOLE_ARCHIVE "-Wl,--whole-archive" "<LINK_ITEM>" "-Wl,--no-whole-archive")
+
+set(CMAKE_SKIP_RPATH TRUE CACHE BOOL "If set, runtime paths are not added when using shared libraries.")
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
