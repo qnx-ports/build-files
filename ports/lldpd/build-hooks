@@ -71,6 +71,18 @@ function hook_configure {
         || Error "configure failed";
 }
 
+# Usage messages for the "use" command on the target
+function hook_pinfo {
+	case " ${make_cmds} " in
+	*" install "*)
+		for prog in lldpd lldpcli; do
+			${UM_HOST} "${STAGE_DIR}${PREFIX}/sbin/${prog}" "../${prog}.use" \
+			    || Error "usemsg failed for ${prog}"
+		done
+		;;
+	esac
+}
+
 function hook_premake {
 	case " ${make_cmds} " in
 	*" install "*)

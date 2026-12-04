@@ -25,7 +25,7 @@ jobs:
       matrix:
         qnx_env: ["800"]
         version:
-          - { dir: "1.0.22", ref: "qnx-1.0.22_p1" }
+          - { dir: "1.0.22", ref: "qnx-1.0.22_p3" }
     name: Build lldpd ${{ matrix.version.dir }} for QNX ${{ matrix.qnx_env }}
     runs-on: ubuntu-22.04-common
     if: |

@@ -1,0 +1,10 @@
+Control lldpd and show neighbors
+
+%C [-d] [-u socket] [-f format] [-c conf] [command ...]
+
+ -d          More debugging information
+ -u socket   Control socket of lldpd
+ -f format   Output format: plain, keyvalue, json, json0
+ -c conf     Read a configuration file
+
+Without a command, an interactive shell is started.
