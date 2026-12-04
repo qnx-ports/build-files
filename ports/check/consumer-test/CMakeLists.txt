@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.10)
+project(check_consumer C)
+find_package(check CONFIG REQUIRED)
+add_executable(consumer-cmake-static main.c)
+target_link_libraries(consumer-cmake-static PRIVATE Check::check)
+add_executable(consumer-cmake-shared main.c)
+target_link_libraries(consumer-cmake-shared PRIVATE Check::checkShared)
