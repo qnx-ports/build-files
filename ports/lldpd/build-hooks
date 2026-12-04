@@ -1,0 +1,99 @@
+#!/bin/sh
+
+#
+# Prefix on the target. Files are staged to ${INSTALL_ROOT_nto}/${cpudir}
+# on the host through DESTDIR.
+#
+PREFIX="${PREFIX:-/usr/local}"
+
+#
+#	QNX specific build configuration nested level
+#
+NESTED_LEVEL="../../../../lldpd"
+
+# Where "make install" puts the files, and where dependencies are searched
+STAGE_DIR="${INSTALL_ROOT_nto}/${cpudir}"
+
+# Only look for .pc files of the QNX installation, never those of the host
+export PKG_CONFIG_LIBDIR="${STAGE_DIR}${PREFIX}/lib/pkgconfig"
+unset PKG_CONFIG_PATH
+# .pc files hold target paths such as /usr/local
+export PKG_CONFIG_SYSROOT_DIR="${STAGE_DIR}"
+
+#
+#	Setup of essential configuration parameters
+#
+function hook_preconfigure {
+
+	CPPFLAGS="$CPPFLAGS -I${STAGE_DIR}${PREFIX}/include"
+	# QNX has no SA_RESTART; 0 means "no flag". Both lldpd and the embedded
+	# libevent already retry the reads and writes that return EINTR.
+	CPPFLAGS="$CPPFLAGS -DSA_RESTART=0"
+	LDFLAGS="$LDFLAGS -L${STAGE_DIR}${PREFIX}/lib -lsocket"
+
+	DIST_BASE="${PWD}/${NESTED_LEVEL}"
+
+	configure_opts="--srcdir=${DIST_BASE}"
+	configure_opts="${configure_opts} --prefix=${PREFIX}"
+	configure_opts="${configure_opts} --sysconfdir=${PREFIX}/etc"
+	configure_opts="${configure_opts} --localstatedir=/var"
+	configure_opts="${configure_opts} --enable-min-macro"
+	# Optional features are pinned so the result does not depend on
+	# what happens to be installed in the SDP
+	configure_opts="${configure_opts} --with-embedded-libevent"
+	configure_opts="${configure_opts} --with-readline"
+	configure_opts="${configure_opts} --without-snmp"
+	configure_opts="${configure_opts} --without-xml"
+	configure_opts="${configure_opts} --without-libbsd"
+	configure_opts="${configure_opts} --without-seccomp"
+	configure_opts="${configure_opts} --with-systemdsystemunitdir=no"
+	configure_opts="${configure_opts} --with-sysusersdir=no"
+	configure_opts="${configure_opts} --with-apparmordir=no"
+	# Extra options from the user; a later option overrides an earlier one
+	configure_opts="${configure_opts} ${LLDPD_CONFIGURE_ARGS}"
+}
+
+#
+#	Adjust relative path to ./configure tool
+#
+function hook_configure {
+    ${NESTED_LEVEL}/configure \
+        ${ac_host:+"--host=${ac_host}"} \
+        ${ac_build:+"--build=${ac_build}"} \
+        ${configure_opts} \
+        ${ac_params:+${CC:+"CC=${CC}"}} \
+        ${ac_params:+${CFLAGS:+"CFLAGS=-O2 ${CFLAGS}"}} \
+        ${ac_params:+${CPPFLAGS:+"CPPFLAGS=${CPPFLAGS}"}} \
+        ${ac_params:+${LDFLAGS:+"LDFLAGS=${LDFLAGS}"}} \
+        ${ac_params:+${CXX:+"CXX=${CXX}"}} \
+        ${ac_params:+${CXXFLAGS:+"CXXFLAGS=-O2 ${CXXFLAGS}"}} \
+        ${ac_params:+${ac_autotools:+${ac_autotools}}} \
+        || Error "configure failed";
+}
+
+# Usage messages for the "use" command on the target
+function hook_pinfo {
+	case " ${make_cmds} " in
+	*" install "*)
+		for prog in lldpd lldpcli; do
+			${UM_HOST} "${STAGE_DIR}${PREFIX}/sbin/${prog}" "../${prog}.use" \
+			    || Error "usemsg failed for ${prog}"
+		done
+		;;
+	esac
+}
+
+function hook_premake {
+	case " ${make_cmds} " in
+	*" install "*)
+		make_opts="${make_opts} DESTDIR=${STAGE_DIR}"
+		;;
+	*" check "*)
+		echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+		echo "! Test execution suppressed              !"
+		echo "! All tests have to be run on the target !"
+		echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+		make_opts="${make_opts} TESTS="
+		;;
+	esac
+}

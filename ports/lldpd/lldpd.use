@@ -1,0 +1,23 @@
+LLDP (802.1AB) daemon
+
+%C [-dricke] [-s] [-f] [-S descr] [-P name] [-m pattern] [-I pattern]
+   [-C pattern] [-M class] [-H mode] [-u socket] [-L lldpcli] [-O file]
+
+ -d          Do not daemonize
+ -r          Receive-only mode
+ -i          Disable LLDP-MED inventory TLV transmission
+ -k          Do not advertise kernel release, version and machine
+ -c          Enable CDP (Cisco)
+ -e          Enable EDP (Extreme)
+ -f          Enable FDP (Foundry)
+ -s          Enable SONMP (Nortel)
+ -S descr    Override the system description
+ -P name     Override the hardware platform
+ -m pattern  IP management addresses of this system
+ -I pattern  Limit the interfaces used
+ -C pattern  Interfaces used to compute the chassis ID
+ -M class    Emit LLDP-MED frames, class 1 to 4
+ -H mode     Behaviour when detecting multiple neighbors
+ -u socket   Control socket used by lldpcli
+ -L lldpcli  Path of the lldpcli command; empty to not run it
+ -O file     Configuration file read by lldpcli at start
