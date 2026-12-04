@@ -67,9 +67,10 @@ sudo adduser -S -D -H -s /bin/false -G _lldpd _lldpd
 ```
 
 # Run
+If `PREFIX/sbin` is not in the search path of `sudo`, then use full paths:
 ```bash
-sudo lldpd                      # daemonizes; add -d to stay in the foreground
-sudo lldpcli show neighbors
+sudo /usr/local/sbin/lldpd      # daemonizes; add -d to stay in the foreground
+sudo /usr/local/sbin/lldpcli show neighbors
 ```
 The control socket is `/var/run/lldpd.socket`, the pidfile `/var/run/lldpd.pid`,
 the privilege separation chroot `/var/run/lldpd` and the configuration
