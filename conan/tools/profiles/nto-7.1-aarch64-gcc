@@ -1,0 +1,17 @@
+[settings]
+#armv8 --> aarch64
+arch=armv8
+build_type=Release
+compiler=gcc
+compiler.version=8.3
+compiler.libcxx=libstdc++
+compiler.cppstd=gnu14
+compiler.cstd=gnu11
+
+#For all QNX os name is Neutrino
+os=Neutrino
+os.version=7.1
+
+[buildenv]
+CC=ntoaarch64-gcc
+CXX=ntoaarch64-g++

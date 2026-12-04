@@ -1,0 +1,59 @@
+name: libevent
+
+permissions:
+  contents: write
+  checks: write
+
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/libevent.yml"
+      - "ports/libevent/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/libevent.yml"
+      - "ports/libevent/**"
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        qnx_env: ["710", "800"]
+        version:
+          - { dir: "2.1.12", ref: "qnx-2.1.12_p1" }
+          - { dir: "2.1.13", ref: "qnx-2.1.13_p1" }
+    name: Build libevent ${{ matrix.version.dir }} for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'libevent')))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Checkout libevent
+        uses: actions/checkout@v4
+        with:
+          repository: qnx-ports/libevent
+          ref: ${{ matrix.version.ref }}
+          path: libevent
+          submodules: recursive
+
+      - name: Build libevent
+        shell: bash
+        run: |
+          if [[ ${{ matrix.qnx_env }} == 710 ]]; then
+            source ~/qnx/710/qnxsdp-env.sh
+          else
+            source ~/qnx/800/qnxsdp-env.sh
+          fi
+          make -C build-files/ports/libevent install VERSION=${{ matrix.version.dir }}

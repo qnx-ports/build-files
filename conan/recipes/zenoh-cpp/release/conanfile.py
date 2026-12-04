@@ -3,7 +3,7 @@ from conan.tools.cmake import CMakeToolchain, CMake, cmake_layout, CMakeDeps
 from conan.tools.files import apply_conandata_patches, export_conandata_patches, get, copy
 import os
 
-class upCoreApiRecipe(ConanFile):
+class ZenohCppRecipe(ConanFile):
     name = "zenoh-cpp"
 
     # Optional metadata
@@ -17,12 +17,10 @@ class upCoreApiRecipe(ConanFile):
     settings = "os", "compiler", "build_type", "arch"
     options = {
         "shared": [True, False],
-        "fPIC": [True, False],
     }
 
     default_options = {
         "shared": False,
-        "fPIC": True,
     }
 
     def requirements(self):
@@ -38,10 +36,6 @@ class upCoreApiRecipe(ConanFile):
 
     def export_sources(self):
         export_conandata_patches(self)
-
-    def config_options(self):
-        if self.settings.os == "Windows":
-            del self.options.fPIC
 
     def layout(self):
         cmake_layout(self)

@@ -1,0 +1,56 @@
+name: conan-up-transport-zenoh-cpp
+
+permissions:
+  contents: write
+  checks: write
+
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/conan-up-transport-zenoh-cpp.yml'
+      - 'conan/recipes/up-transport-zenoh-cpp/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/conan-up-transport-zenoh-cpp.yml'
+      - 'conan/recipes/up-transport-zenoh-cpp/**'
+
+jobs:
+
+  build:
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'conan')))
+    steps:
+    - name: Checkout build-files
+      uses: actions/checkout@v4
+      with:
+        path: build-files
+
+    - name: Build conan up-transport-zenoh-cpp recipes
+      shell: bash
+      run: |
+        python3.11 -m venv vpy
+        . vpy/bin/activate
+        pip install conan
+        conan profile detect
+        export QNX_CONAN_ROOT=$(realpath ./build-files/conan)
+        conan config install $QNX_CONAN_ROOT/tools/qnx-8.0-extension/settings_user.yml
+        conan create --version=3.21.12 --build=missing $QNX_CONAN_ROOT/recipes/protobuf/all
+        conan create --version=1.2.1 $QNX_CONAN_ROOT/recipes/zenoh-router/binary
+        conan create --version=1.5.0 $QNX_CONAN_ROOT/recipes/zenoh-router/binary
+        source ~/qnx/800/qnxsdp-env.sh
+        conan create -pr:h=$QNX_CONAN_ROOT/tools/profiles/nto-8.0-x86_64 --version=3.21.12 --build=missing $QNX_CONAN_ROOT/recipes/protobuf/all
+        conan create -pr:h=$QNX_CONAN_ROOT/tools/profiles/nto-8.0-x86_64 --version=1.14.0 $QNX_CONAN_ROOT/recipes/gtest/all
+        conan create -pr:h=$QNX_CONAN_ROOT/tools/profiles/nto-8.0-x86_64 --version=1.6.0-alpha2 $QNX_CONAN_ROOT/recipes/up-core-api/release
+        conan create -pr:h=$QNX_CONAN_ROOT/tools/profiles/nto-8.0-x86_64 --version=1.0.1 --build=missing $QNX_CONAN_ROOT/recipes/up-cpp/release
+        conan create -pr:h=$QNX_CONAN_ROOT/tools/profiles/nto-8.0-x86_64 --version=1.0.0-rc5 $QNX_CONAN_ROOT/recipes/zenoh-pico/release
+        conan create -pr:h=$QNX_CONAN_ROOT/tools/profiles/nto-8.0-x86_64 --version=1.0.0-rc5 $QNX_CONAN_ROOT/recipes/zenoh-cpp/release
+        conan create -pr:h=$QNX_CONAN_ROOT/tools/profiles/nto-8.0-x86_64 --version=1.0.0-rc3 --build=missing $QNX_CONAN_ROOT/recipes/up-transport-zenoh-cpp/release
