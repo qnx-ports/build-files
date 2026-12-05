@@ -1,0 +1,47 @@
+name: qfuse
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/qfuse.yml"
+      - "ports/qfuse/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/qfuse.yml"
+      - "ports/qfuse/**"
+
+jobs:
+  build:
+    name: Build qfuse for QNX 800
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'qfuse')))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Checkout qfuse
+        uses: actions/checkout@v4
+        with:
+          repository: gowtham0992/qfuse
+          ref: 3a5049f96b08037083f84fd77d7e6a9a793a4d82
+          path: qfuse
+
+      - name: Build qfuse
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          make -C build-files/ports/qfuse install INSTALL_ROOT_nto=$RUNNER_TEMP/qfuse USE_INSTALL_ROOT=1
+          ls -R $RUNNER_TEMP/qfuse
