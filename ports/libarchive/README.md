@@ -34,19 +34,26 @@ git clone https://github.com/qnx-ports/libarchive.git
 
 ```bash
 # Clone the repos
-mkdir -p ~/qnx_workspace && cd qnx_workspace
+mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
 git clone https://github.com/qnx-ports/build-files.git
 git clone https://github.com/qnx-ports/libarchive.git
+
 # construct  configure  by running the script in build/autogen.sh
+cd ~/qnx_workspace/libarchive
 ./build/autogen.sh
 
-# source qnxsdp-env.sh
+# Source the QNX SDP environment for the version being built
+
+# QNX SDP 7.1
 source ~/qnx710/qnxsdp-env.sh
 
+# QNX SDP 8.0
+source ~/qnx800/qnxsdp-env.sh
 # Build libarchive
 make -C build-files/ports/libarchive install JLEVEL=4
 
-#tested and verifid on vm710 x86
+
+Tested and verified on QNX SDP 7.1,8.0 x86_64 target.
 
 ```
 
