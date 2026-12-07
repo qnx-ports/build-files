@@ -6,7 +6,7 @@ This port builds [Valkey](https://github.com/valkey-io/valkey) `v9.2.1` (the Lin
 
 - **Upstream Project**: https://github.com/valkey-io/valkey (Tag: `9.2.1`)
 - **Upstream License**: BSD-3-Clause (see `LICENSE.md`)
-- **Companion Port Repo & `/dev/valkey` Bridge**: https://github.com/breakneo/valkey-qnx
+- **Companion Port Repo & `/dev/valkey` Bridge**: https://github.com/breakneo/earn-valkey-qnx
 - **Target Network Stack**: QNX `io-sock` (`-lsocket`)
 - **Memory Allocator**: QNX native `libc` (`-DBUILD_MALLOC=libc`)
 - **Event Multiplexing**: POSIX `poll(2)` via `ae_poll.c` (avoids QNX's default `FD_SETSIZE=256` limit while working seamlessly with `io-sock`), with optional `kqueue` toggle (`-DVALKEY_QNX_USE_KQUEUE=1`) when building against headers exposing `<sys/event.h>`
