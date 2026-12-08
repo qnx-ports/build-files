@@ -8,11 +8,25 @@ CFLAGS="${CFLAGS} -I${QNX_TARGET}/usr/include/lz4"
 LIBARCHIVE_TEST_DIR=$prefix/usr/local/bin/libarchive
 EXTRA_MAKE_TARGETS="libarchive_test "
 
+function hook_preconfigure {
+    (
+        cd "${SRC}" || exit 1
+
+        unset ACLOCAL
+        unset AUTOMAKE
+        unset AUTOCONF
+        unset AUTOHEADER
+
+        ./build/autogen.sh || exit 1
+    )
+}
+
 function hook_configure {
    	ac_cv_func_openat=no \
   	ac_cv_func_fstatat=no \
   	ac_cv_func_fstatvfs=no \
   	ac_cv_func_readlinkat=no \
+	ac_cv_func_fchmod=no \
     $SRC/configure \
         ${ac_host:+"--host=${ac_host}"} \
         ${ac_build:+"--build=${ac_build}"} \
