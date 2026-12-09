@@ -1,0 +1,14 @@
+diff --git a/apps/db_dump/db_dump.c b/apps/db_dump/db_dump.c
+index 9cf48c8..92b5c1d 100644
+--- a/apps/db_dump/db_dump.c
++++ b/apps/db_dump/db_dump.c
+@@ -25,6 +25,9 @@ Contributors:
+ #include <string.h>
+ #include <sys/stat.h>
+ #include <time.h>
++#ifndef WIN32
++#  include <arpa/inet.h>
++#endif
+ 
+ #include "db_dump.h"
+ #include <mosquitto_broker_internal.h>

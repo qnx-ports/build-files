@@ -34,11 +34,39 @@ jobs:
       with:
         path: build-files
 
+    - name: Checkout cJSON
+      uses: actions/checkout@v4
+      with:
+        repository: qnx-ports/cJSON
+        path: cJSON
+
+    - name: Checkout CUnit
+      uses: actions/checkout@v4
+      with:
+        repository: jacklicn/CUnit
+        path: CUnit
+        ref: v2.1-3
+
+    - name: Checkout googletest
+      uses: actions/checkout@v4
+      with:
+        repository: qnx-ports/googletest
+        path: googletest
+
     - name: Checkout mosquitto
       uses: actions/checkout@v4
       with:
-        repository: qnx-ports/mosquitto
+        repository: eclipse-mosquitto/mosquitto
+        ref: v2.1.4
         path: mosquitto
+
+    - name: Build dependencies
+      shell: bash
+      run: |
+        source ~/qnx/800/qnxsdp-env.sh
+        QNX_PROJECT_ROOT="$(pwd)/cJSON" make -C build-files/ports/cJSON install
+        QNX_PROJECT_ROOT="$(pwd)/CUnit" make -C build-files/ports/cunit install
+        BUILD_TESTING="OFF" QNX_PROJECT_ROOT="$(pwd)/googletest" make -C build-files/ports/googletest install
 
     - name: Build mosquitto
       shell: bash

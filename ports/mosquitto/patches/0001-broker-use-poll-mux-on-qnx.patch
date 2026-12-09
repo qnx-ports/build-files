@@ -1,0 +1,13 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 313a9ff..6461527 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -189,7 +189,7 @@ if(HAVE_SYS_EVENT_H)
+ endif()
+ 
+ find_path(HAVE_SYS_EPOLL_H sys/epoll.h)
+-if(HAVE_SYS_EPOLL_H)
++if(HAVE_SYS_EPOLL_H AND NOT QNX)
+ 	target_compile_definitions(mosquitto PRIVATE "WITH_EPOLL")
+ endif()
+ 
