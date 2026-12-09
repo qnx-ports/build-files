@@ -1,0 +1,80 @@
+# openMHA
+
+**NOTE**: QNX ports are only supported from a Linux host operating system
+
+[openMHA](https://github.com/HoerTech-gGmbH/openMHA) (open Master Hearing Aid) is a development and evaluation platform for real-time hearing-aid signal processing. It provides more than 100 plugins (filter banks, dynamic compression, beamforming, feedback cancellation, noise reduction) that are put together into a processing chain at run time. It is a research platform, not a medical device.
+
+On QNX, openMHA plays and records through io-snd with its ALSA io plugin (`MHAIOalsa`), using QNX's ALSA-compatible `libasound`. QNX support is added by a `--platform=QNX` option in openMHA's `configure`. Until it is merged upstream ([HoerTech-gGmbH/openMHA](https://github.com/HoerTech-gGmbH/openMHA)), build from the `qnx-build` branch of [usv240/openMHA](https://github.com/usv240/openMHA/tree/qnx-build).
+
+Tested with QNX SDP 8.0 for x86_64: built with this port, then run on QNX 8.0 in QEMU (the `00-gain` example below, and 113 of 113 libopenmha unit tests). The aarch64le variant is wired up, but it has not been built or run yet.
+
+Use `$(nproc)` instead of `4` after `JLEVEL=` if you want to use the maximum number of cores to build this project.
+
+You can optionally set up a staging area folder (e.g. /tmp/staging) for <staging-install-folder> using `USE_INSTALL_ROOT=true` and INSTALL_ROOT_nto to <staging-install-folder> in the `make` commands below.
+
+## Dependencies
+
+- `libsndfile` (required): build [ports/libsndfile](../libsndfile) first.
+- `googletest` (only for `make check`): build [ports/googletest](../googletest).
+
+openMHA builds its other dependencies (FFTW 2, asio and two small libraries) from its own `external_libs` directory.
+
+# Compile the port for QNX on Ubuntu host
+
+```bash
+# Clone the repos
+mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
+git clone https://github.com/qnx-ports/build-files.git
+git clone -b 1.2.2 https://github.com/libsndfile/libsndfile.git
+git clone -b qnx-build https://github.com/usv240/openMHA.git
+
+# source qnxsdp-env.sh
+source ~/qnx800/qnxsdp-env.sh
+
+# Build libsndfile, then openMHA (x86_64 only; drop CPULIST to build every variant)
+QNX_PROJECT_ROOT="$(pwd)/libsndfile" make -C build-files/ports/libsndfile install JLEVEL=4 CPULIST=x86_64
+make -C build-files/ports/openMHA install JLEVEL=4 CPULIST=x86_64
+```
+
+To build libopenmha's unit tests as well, build `ports/googletest` and run `make -C build-files/ports/openMHA check JLEVEL=4 CPULIST=x86_64`. This installs `bin/openmha-libmha-tests`. The runner looks for libopenmha at the relative path `<cpu>-QNX-gcc/libopenmha.so`, as openMHA's build links it, so on the target run it from a directory that has that link:
+
+```bash
+cd ~/openmha && mkdir -p x86_64-QNX-gcc && ln -sf $PWD/lib/libopenmha.so x86_64-QNX-gcc/
+LD_LIBRARY_PATH=$PWD/lib ./bin/openmha-libmha-tests
+```
+
+## What is installed
+
+Under `$INSTALL_ROOT_nto/<cpu>/usr/local`:
+
+- `bin/mha`: the openMHA command-line host.
+- `bin/analysemhaplugin`: prints a plugin's configuration variables.
+- `lib/libopenmha.so`
+- `lib/openmha/*.so`: the plugins, including `MHAIOalsa.so`.
+
+# Running on the target
+
+Copy the files and the libsndfile library to the target:
+
+```bash
+export TARGET_HOST=<target-ip-address-or-hostname>
+CPU=x86_64   # or aarch64le
+D=$QNX_TARGET/$CPU/usr/local
+
+ssh qnxuser@$TARGET_HOST mkdir -p openmha/bin openmha/lib/openmha
+scp $D/bin/mha $D/bin/analysemhaplugin qnxuser@$TARGET_HOST:~/openmha/bin/
+scp $D/lib/libopenmha.so $D/lib/libsndfile.so* qnxuser@$TARGET_HOST:~/openmha/lib/
+scp $D/lib/openmha/*.so qnxuser@$TARGET_HOST:~/openmha/lib/openmha/
+scp -r ~/qnx_workspace/openMHA/examples/00-gain qnxuser@$TARGET_HOST:~/openmha/
+```
+
+On the target, this runs openMHA's first example: a gain of -10 dB on the left channel and +10 dB on the right, applied to a WAV file. It writes `1speaker_diffNoise_2ch_OUT.wav`.
+
+```bash
+cd ~/openmha
+export LD_LIBRARY_PATH=$PWD/lib:$LD_LIBRARY_PATH
+export MHA_LIBRARY_PATH=$PWD/lib/openmha
+cd 00-gain && ../bin/mha "?read:gain_getting_started.cfg" cmd=start cmd=quit
+```
+
+For live audio, start io-snd with a sound driver. Then set `iolib = MHAIOalsa`, `io.in.device = default` and `io.out.device = default` (or a device such as `pcmC0D0p`). [openmha-qnx](https://github.com/usv240/openmha-qnx) has a complete QEMU setup with io-snd, the virtio-snd driver and a hearing-aid chain.
