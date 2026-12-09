@@ -9,8 +9,9 @@ MAVLink between a flight controller and ground endpoints over serial ports,
 UDP and TCP.
 
 The QNX build needs mavlink-router's platform layer and its poll() backend
-for epoll and timerfd, which are not in upstream mavlink-router yet. Until
-they are, build the `qnx-platform` branch of
+for epoll and timerfd, which are not in upstream mavlink-router yet
+([mavlink-router/mavlink-router#510](https://github.com/mavlink-router/mavlink-router/pull/510)).
+Until they are, build the `qnx-platform` branch of
 https://github.com/Anshul-bajaj17/mavlink-router, as below.
 
 Use `$(nproc)` instead of `4` after `JLEVEL=` if you want to use the maximum number of cores to build this project.
