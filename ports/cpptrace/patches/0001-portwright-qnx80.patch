@@ -1,0 +1,239 @@
+diff --git a/cmake/has_dladdr1.cpp b/cmake/has_dladdr1.cpp
+index fd069a5..7be1100 100644
+--- a/cmake/has_dladdr1.cpp
++++ b/cmake/has_dladdr1.cpp
+@@ -1,5 +1,9 @@
+ #include <dlfcn.h>
++#if defined(__QNX__)
++#include <sys/link.h>
++#else
+ #include <link.h>
++#endif
+ 
+ int main() {
+     Dl_info info;
+diff --git a/cmake/has_unwind.cpp b/cmake/has_unwind.cpp
+index 503e306..8416e4a 100644
+--- a/cmake/has_unwind.cpp
++++ b/cmake/has_unwind.cpp
+@@ -1,3 +1,7 @@
++#if defined(__QNX__) && !defined(_GNU_SOURCE)
++// QNX SDP 8.0 <unwind.h> declares _Unwind_Backtrace only under _GNU_SOURCE (portwright: qnx-unwind-gnu-source)
++#define _GNU_SOURCE
++#endif
+ #include <cstdint>
+ 
+ #include <unwind.h>
+diff --git a/src/binary/elf.cpp b/src/binary/elf.cpp
+index 655fa9f..0687536 100644
+--- a/src/binary/elf.cpp
++++ b/src/binary/elf.cpp
+@@ -17,7 +17,11 @@
+ #include <type_traits>
+ #include <unordered_map>
+ 
++#if defined(__QNX__)
++#include <sys/elf.h>
++#else
+ #include <elf.h>
++#endif
+ 
+ CPPTRACE_BEGIN_NAMESPACE
+ namespace detail {
+diff --git a/src/binary/object.cpp b/src/binary/object.cpp
+index 55a53d5..6d65330 100644
+--- a/src/binary/object.cpp
++++ b/src/binary/object.cpp
+@@ -15,13 +15,32 @@
+  #include <unistd.h>
+  #include <dlfcn.h>
+  #if IS_LINUX
++  #if defined(__QNX__)
++  #include <sys/link.h>
++  #else
+   #include <link.h> // needed for dladdr1's link_map info
++  #endif
+  #endif
+ #elif IS_WINDOWS
+  #ifndef WIN32_LEAN_AND_MEAN
+   #define WIN32_LEAN_AND_MEAN
+  #endif
+  #include <windows.h>
++#if defined(__QNX__)
++// portwright (qnx-proc-self-exe): QNX has no /proc/self/exe symlink; /proc/self/exefile holds the path as text
++#include <stdio.h>
++#include <sys/types.h>
++static inline ssize_t portwright_readlink_self_exe(char* buf, size_t n) {
++    FILE* f = fopen("/proc/self/exefile", "r");
++    if(!f) return -1;
++    size_t r = fread(buf, 1, n, f);
++    fclose(f);
++    while(r > 0 && (buf[r - 1] == '\n' || buf[r - 1] == '\0')) r--;
++    return r > 0 ? (ssize_t)r : -1;
++}
++#else
++#define portwright_readlink_self_exe(b, n) readlink("/proc/self/exe", (b), (n))
++#endif
+ #endif
+ 
+ CPPTRACE_BEGIN_NAMESPACE
+@@ -35,7 +54,7 @@ namespace detail {
+             // empty l_name, this means it's the currently running executable
+             // TODO: Caching and proper handling
+             char buffer[CPPTRACE_PATH_MAX + 1]{};
+-            auto res = readlink("/proc/self/exe", buffer, CPPTRACE_PATH_MAX);
++            auto res = portwright_readlink_self_exe( buffer, CPPTRACE_PATH_MAX);
+             if(res == -1) {
+                 return ""; // TODO
+             } else {
+diff --git a/src/binary/safe_dl.cpp b/src/binary/safe_dl.cpp
+index 0ccfd78..c10df73 100644
+--- a/src/binary/safe_dl.cpp
++++ b/src/binary/safe_dl.cpp
+@@ -14,7 +14,26 @@
+ #if IS_LINUX || IS_APPLE
+  #include <unistd.h>
+  #include <dlfcn.h>
++ #if defined(__QNX__)
++ #include <sys/link.h>
++ #else
+  #include <link.h>
++ #endif
++#if defined(__QNX__)
++// portwright (qnx-proc-self-exe): QNX has no /proc/self/exe symlink; /proc/self/exefile holds the path as text
++#include <stdio.h>
++#include <sys/types.h>
++static inline ssize_t portwright_readlink_self_exe(char* buf, size_t n) {
++    FILE* f = fopen("/proc/self/exefile", "r");
++    if(!f) return -1;
++    size_t r = fread(buf, 1, n, f);
++    fclose(f);
++    while(r > 0 && (buf[r - 1] == '\n' || buf[r - 1] == '\0')) r--;
++    return r > 0 ? (ssize_t)r : -1;
++}
++#else
++#define portwright_readlink_self_exe(b, n) readlink("/proc/self/exe", (b), (n))
++#endif
+ #endif
+ 
+ CPPTRACE_BEGIN_NAMESPACE
+@@ -35,7 +54,7 @@ namespace detail {
+                 // empty l_name, this means it's the currently running executable
+                 memset(out->object_path, 0, CPPTRACE_PATH_MAX + 1);
+                 // signal-safe
+-                auto res = readlink("/proc/self/exe", out->object_path, CPPTRACE_PATH_MAX);
++                auto res = portwright_readlink_self_exe( out->object_path, CPPTRACE_PATH_MAX);
+                 if(res == -1) {
+                     // error handling?
+                 }
+diff --git a/src/platform/memory_mapping.cpp b/src/platform/memory_mapping.cpp
+index e0b092a..6d81524 100644
+--- a/src/platform/memory_mapping.cpp
++++ b/src/platform/memory_mapping.cpp
+@@ -21,6 +21,36 @@
+  #else
+   #include <fstream>
+   #include <ios>
++#if defined(__QNX__)
++// portwright (qnx-proc-self-maps): QNX has no /proc/self/maps; build a Linux-format copy from /proc/self/pmap (CSV)
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++static inline const char* portwright_proc_self_maps(void) {
++    static char path[64];
++    snprintf(path, sizeof(path), "/tmp/portwright-maps-%d", (int)getpid());
++    FILE* in = fopen("/proc/self/pmap", "r");
++    FILE* out = fopen(path, "w");
++    if(!in || !out) { if(in) fclose(in); if(out) fclose(out); return "/proc/self/pmap"; }
++    char line[1024];
++    if(fgets(line, sizeof(line), in)) { /* header */ }
++    while(fgets(line, sizeof(line), in)) {
++        unsigned long long f[4] = {0, 0, 0, 0};
++        char* p = line;
++        for(int i = 0; i < 4 && p; i++) { f[i] = strtoull(p, NULL, 16); p = strchr(p, ','); if(p) p++; }
++        char* name = strrchr(line, ',');
++        name = name ? name + 1 : (char*)"";
++        name[strcspn(name, "\r\n")] = 0;
++        fprintf(out, "%llx-%llx %c%c%cp 00000000 00:00 0 %s\n", f[0], f[0] + f[1],
++                (f[3] & 1) ? 'r' : '-', (f[3] & 2) ? 'w' : '-', (f[3] & 4) ? 'x' : '-', name);
++    }
++    fclose(in); fclose(out);
++    return path;
++}
++#else
++#define portwright_proc_self_maps() "/proc/self/maps"
++#endif
+  #endif
+ #endif
+ 
+@@ -180,7 +210,7 @@ namespace detail {
+ 
+     // returns a vector or nullopt if a tear is detected
+     optional<std::vector<address_range>> try_load_mapped_region_info() {
+-        std::ifstream stream("/proc/self/maps");
++        std::ifstream stream(portwright_proc_self_maps());
+         stream>>std::hex;
+         std::vector<address_range> ranges;
+         while(auto entry = read_map_entry(stream)) {
+diff --git a/src/platform/platform.hpp b/src/platform/platform.hpp
+index 89206e8..efae7f4 100644
+--- a/src/platform/platform.hpp
++++ b/src/platform/platform.hpp
+@@ -8,7 +8,7 @@
+ #if defined(_WIN32)
+  #undef IS_WINDOWS
+  #define IS_WINDOWS 1
+-#elif defined(__linux)
++#elif defined(__linux) || defined(__QNX__)
+  #undef IS_LINUX
+  #define IS_LINUX 1
+ #elif defined(__APPLE__)
+diff --git a/src/platform/program_name.hpp b/src/platform/program_name.hpp
+index 769d13b..877191c 100644
+--- a/src/platform/program_name.hpp
++++ b/src/platform/program_name.hpp
+@@ -70,6 +70,21 @@ CPPTRACE_END_NAMESPACE
+ 
+ #include <sys/types.h>
+ #include <unistd.h>
++#if defined(__QNX__)
++// portwright (qnx-proc-self-exe): QNX has no /proc/self/exe symlink; /proc/self/exefile holds the path as text
++#include <stdio.h>
++#include <sys/types.h>
++static inline ssize_t portwright_readlink_self_exe(char* buf, size_t n) {
++    FILE* f = fopen("/proc/self/exefile", "r");
++    if(!f) return -1;
++    size_t r = fread(buf, 1, n, f);
++    fclose(f);
++    while(r > 0 && (buf[r - 1] == '\n' || buf[r - 1] == '\0')) r--;
++    return r > 0 ? (ssize_t)r : -1;
++}
++#else
++#define portwright_readlink_self_exe(b, n) readlink("/proc/self/exe", (b), (n))
++#endif
+ 
+ #define CPPTRACE_MAX_PATH CPPTRACE_PATH_MAX
+ 
+@@ -84,7 +99,7 @@ namespace detail {
+         if(!did_init) {
+             did_init = true;
+             char buffer[CPPTRACE_PATH_MAX + 1];
+-            const ssize_t size = readlink("/proc/self/exe", buffer, CPPTRACE_PATH_MAX);
++            const ssize_t size = portwright_readlink_self_exe( buffer, CPPTRACE_PATH_MAX);
+             if(size == -1) {
+                 return nullptr;
+             }
+diff --git a/src/unwind/unwind_with_unwind.cpp b/src/unwind/unwind_with_unwind.cpp
+index fddae8e..11dbe4c 100644
+--- a/src/unwind/unwind_with_unwind.cpp
++++ b/src/unwind/unwind_with_unwind.cpp
+@@ -1,4 +1,8 @@
+ #ifdef CPPTRACE_UNWIND_WITH_UNWIND
++#if defined(__QNX__) && !defined(_GNU_SOURCE)
++// QNX SDP 8.0 <unwind.h> declares _Unwind_Backtrace only under _GNU_SOURCE (portwright: qnx-unwind-gnu-source)
++#define _GNU_SOURCE
++#endif
+ 
+ #include "unwind/unwind.hpp"
+ #include "utils/common.hpp"
