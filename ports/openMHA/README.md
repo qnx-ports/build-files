@@ -6,7 +6,7 @@
 
 On QNX, openMHA plays and records through io-snd with its ALSA io plugin (`MHAIOalsa`), using QNX's ALSA-compatible `libasound`. QNX support is added by a `--platform=QNX` option in openMHA's `configure`. Until it is merged upstream ([HoerTech-gGmbH/openMHA](https://github.com/HoerTech-gGmbH/openMHA)), build from the `qnx-build` branch of [usv240/openMHA](https://github.com/usv240/openMHA/tree/qnx-build).
 
-Tested with QNX SDP 8.0 for x86_64: built with this port, then run on QNX 8.0 in QEMU (the `00-gain` example below, and 113 of 113 libopenmha unit tests). The aarch64le variant is wired up, but it has not been built or run yet.
+Tested with QNX SDP 8.0. This port builds both variants, x86_64 and aarch64le, one after the other in the same openMHA clone (`make install check`, no `CPULIST`). The x86_64 build was run on QNX 8.0 in QEMU (the `00-gain` example below, and 113 of 113 libopenmha unit tests). The aarch64le build was run on QNX 8.0 on QEMU's `virt` board (Cortex-A76), built outside this port from the same changes: its unit tests pass once one overlapadd test allows for fused multiply-add rounding ([HoerTech-gGmbH/openMHA#77](https://github.com/HoerTech-gGmbH/openMHA/pull/77)), which this branch does not have yet.
 
 Use `$(nproc)` instead of `4` after `JLEVEL=` if you want to use the maximum number of cores to build this project.
 
@@ -31,7 +31,8 @@ git clone -b qnx-build https://github.com/usv240/openMHA.git
 # source qnxsdp-env.sh
 source ~/qnx800/qnxsdp-env.sh
 
-# Build libsndfile, then openMHA (x86_64 only; drop CPULIST to build every variant)
+# Build libsndfile, then openMHA (x86_64 only; drop CPULIST to build every variant,
+# or use CPULIST=aarch64 for aarch64le)
 QNX_PROJECT_ROOT="$(pwd)/libsndfile" make -C build-files/ports/libsndfile install JLEVEL=4 CPULIST=x86_64
 make -C build-files/ports/openMHA install JLEVEL=4 CPULIST=x86_64
 ```

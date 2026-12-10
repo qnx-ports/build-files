@@ -30,11 +30,16 @@ MHA_JOBS = $(firstword $(JLEVEL) 1)
 
 # libsndfile (ports/libsndfile) and, for "make check", googletest
 # (ports/googletest), as installed by their ports.
+# The QNX_TARGET paths find them when INSTALL_ROOT points at a staging area
+# and the dependencies were installed into the SDP.
 DEP_FLAGS = -isystem $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/include \
             -isystem $(INSTALL_ROOT)/$(PREFIX)/include \
+            -isystem $(QNX_TARGET)/$(CPUVARDIR)/$(PREFIX)/include \
             -isystem $(QNX_TARGET)/$(PREFIX)/include
 DEP_LDFLAGS = -L$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib \
-              -Wl,-rpath-link,$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib
+              -Wl,-rpath-link,$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib \
+              -L$(QNX_TARGET)/$(CPUVARDIR)/$(PREFIX)/lib \
+              -Wl,-rpath-link,$(QNX_TARGET)/$(CPUVARDIR)/$(PREFIX)/lib
 
 # openMHA's makefiles append to CFLAGS, CXXFLAGS and LDFLAGS, so the
 # dependency paths are passed through the environment. MAKEFLAGS is cleared
@@ -43,8 +48,17 @@ MHA_MAKE = cd $(QNX_PROJECT_ROOT) && MAKEFLAGS= \
            CFLAGS="$(DEP_FLAGS)" CXXFLAGS="$(DEP_FLAGS)" LDFLAGS="$(DEP_LDFLAGS)" \
            $(MAKE) -j$(MHA_JOBS)
 
+# FFTW 2 builds in its own source directory (external_libs/fftw-2.1.5), which
+# all variants share; only its install goes to external_libs/<build dir>.
+# Objects left there by another CPU variant are cleaned before this one
+# configures and builds FFTW.
+MHA_EXTERNAL = $(QNX_PROJECT_ROOT)/external_libs
+FFTW_CLEAN = if [ -f $(MHA_EXTERNAL)/fftw-2.1.5/Makefile ]; then \
+                 MAKEFLAGS= $(MAKE) -C $(MHA_EXTERNAL)/fftw-2.1.5 clean > /dev/null; fi
+
 $(NAME)_all:
 	cd $(QNX_PROJECT_ROOT) && ./configure --platform=QNX --arch=$(CPUVARDIR) --nodebug --prefix=/$(PREFIX)
+	if [ ! -f $(MHA_EXTERNAL)/$(MHA_BUILD_DIR)/fftw.is_installed ]; then $(FFTW_CLEAN); fi
 	$(MHA_MAKE)
 
 # mha and analysemhaplugin in bin, libopenmha.so in lib, plugins in
@@ -69,3 +83,4 @@ check: $(NAME)_all
 
 clean iclean spotless:
 	cd $(QNX_PROJECT_ROOT) && find . -type d -name $(MHA_BUILD_DIR) -prune -exec rm -rf {} +
+	$(FFTW_CLEAN)
