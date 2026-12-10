@@ -39,6 +39,16 @@ make -C build-files/ports/onnxruntime install -j12
 
 # Compile the port for QNX on Ubuntu Host
 
+**NOTE**: This port needs CMake 3.28 or newer. Ubuntu 22.04 ships CMake 3.22.1, which stops the build with
+`CMake 3.28 or higher is required`. The Docker image above already installs CMake 3.31.7. On an Ubuntu host you
+can install a newer CMake for your user only, for example:
+
+```bash
+pip3 install --user "cmake==3.30.5"
+export PATH="$HOME/.local/bin:$PATH"
+cmake --version   # 3.28 or newer
+```
+
 ```bash
 # Source qnxsdp-env.sh in
 cd ~/qnx_workspace
