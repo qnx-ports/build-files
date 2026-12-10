@@ -63,6 +63,13 @@ ENABLE_PYTHON ?= OFF
 USE_FULL_PROTOBUF ?= ON
 ENABLE_CPUINFO ?= OFF
 
+# QNX's x86_64 GNU as treats '/' as a comment character unless --divide is given. MLAS's assembly kernels
+# compute element counts as e.g. "32 / .LFgemmElementSize", which then silently assemble as 32 instead of 8,
+# giving wrong SGEMM/DGEMM/QGEMM results (MatMul, Gemm, Conv). aarch64 isn't affected.
+ifeq ($(CPU),x86_64)
+ASM_DIVIDE_FLAGS = -DCMAKE_ASM_FLAGS="-Wa,--divide"
+endif
+
 CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
              -DCMAKE_SYSTEM_PROCESSOR=$(CPU) \
              -DCMAKE_EXE_LINKER_FLAGS="$(LDFLAGS)" \
@@ -84,7 +91,8 @@ CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
              -D$(NAME)_ENABLE_PYTHON=$(ENABLE_PYTHON) \
              -D$(NAME)_USE_FULL_PROTOBUF=$(USE_FULL_PROTOBUF) \
              -D$(NAME)_ENABLE_CPUINFO=$(ENABLE_CPUINFO) \
-             -D$(NAME)_DISABLE_RTTI=OFF
+             -D$(NAME)_DISABLE_RTTI=OFF \
+             $(ASM_DIVIDE_FLAGS)
 
 MAKE_ARGS ?= -j $(firstword $(JLEVEL) 1)
 
