@@ -1,0 +1,28 @@
+xml: no per-thread locale override on QNX
+
+MuJoCo switches the calling thread to the "C" locale while it reads and writes
+XML, using newlocale() and uselocale() on every platform but Windows. QNX 8.0's
+C library reference documents neither function (nor duplocale(), freelocale()
+or any *_l() variant), and its setlocale() offers only the built-in C and POSIX
+locales, so on QNX numbers are always formatted with a '.' and there is nothing
+to override. This adds a QNX branch with an empty LocaleOverride.
+
+ports/mujoco/common.mk applies this patch before configuring; it changes nothing
+on other platforms.
+
+--- a/src/xml/xml.cc
++++ b/src/xml/xml.cc
+@@ -80,6 +80,13 @@
+   int         old_per_thread_locale_type_;
+   std::string old_locale_;
+ };
++#elif defined(__QNX__)
++// QNX has no per-thread locales (newlocale/uselocale), and its C library offers only its
++// built-in C locales, so numbers are always written and read with a '.' decimal point.
++class LocaleOverride {
++ public:
++  LocaleOverride() {}  // user-provided, so an unused instance draws no warning
++};
+ #else
+ class LocaleOverride {
+  public:
