@@ -1,5 +1,5 @@
 #!/bin/sh
-# QNX test runner for sockpp: 1 tests, generated from CTest by PortPilot.
+# QNX test runner for sockpp: runs the unit tests on the target.
 # Run from anywhere: sh qnxtests.sh   (set TIMEOUT_SCALE=3 on QEMU)
 here=$(cd "$(dirname "$0")" && pwd); cd "$here" || exit 1
 export LD_LIBRARY_PATH="$here${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
