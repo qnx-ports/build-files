@@ -1,0 +1,56 @@
+name: qfuse
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/qfuse.yml"
+      - "ports/qfuse/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/qfuse.yml"
+      - "ports/qfuse/**"
+
+jobs:
+  build:
+    name: Build qfuse for QNX 800
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'qfuse')))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Checkout qfuse
+        uses: actions/checkout@v4
+        with:
+          repository: gowtham0992/qfuse
+          ref: fc6ede9e663a65ecc77ef0d4f3f7aa0706cf4371
+          path: qfuse
+
+      # fuse-3.16.2: QFuse uses 13 of its files, each checked against a
+      # SHA-256 pinned in QFuse's upstream.lock.json.
+      - name: Checkout libfuse
+        uses: actions/checkout@v4
+        with:
+          repository: libfuse/libfuse
+          ref: 7a92727d97c10290b3501d86a194738973edb61d
+          path: libfuse
+
+      - name: Build qfuse
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          make -C build-files/ports/qfuse install INSTALL_ROOT_nto=$RUNNER_TEMP/qfuse USE_INSTALL_ROOT=1
+          ls -R $RUNNER_TEMP/qfuse
