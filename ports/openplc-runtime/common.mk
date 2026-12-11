@@ -92,13 +92,15 @@ plc_main: $(OPENPLC_OBJS)
 	$(OPENPLC_CXX) $(OPENPLC_LDFLAGS) -o $@ $^ $(OPENPLC_LIBS)
 
 #Stop early with a clear message if the source tree is missing or unpatched.
+#A patch counts as applied when it reverses cleanly.
+OPENPLC_PATCHES = $(sort $(wildcard $(PROJECT_ROOT)/patches/*.patch))
 patches_applied:
 	@test -f $(OPENPLC_SRC)/plc_app/plc_main.c || \
 		{ echo "openplc-runtime source not found at $(QNX_PROJECT_ROOT)"; exit 1; }
-	@grep -q __QNXNTO__ $(OPENPLC_SRC)/plc_app/unix_socket.c && \
-		grep -q __linux__ $(OPENPLC_SRC)/plc_app/utils/utils.c && \
-		grep -q OPENPLC_RUN_DIR $(OPENPLC_SRC)/plc_app/unix_socket.h || \
-		{ echo "Apply ports/openplc-runtime/patches/*.patch to $(QNX_PROJECT_ROOT) first"; exit 1; }
+	@for p in $(OPENPLC_PATCHES); do \
+		git -C $(QNX_PROJECT_ROOT) apply --check -R $$p 2>/dev/null || \
+		{ echo "Apply $$p to $(QNX_PROJECT_ROOT) first"; exit 1; }; \
+	done
 	@test -n "$(PYTHON_VERSION)" || \
 		{ echo "No Python headers in $(QNX_TARGET)/usr/include: set PYTHON_VERSION"; exit 1; }
 
