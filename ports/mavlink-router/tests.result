@@ -1,0 +1,10 @@
+mavlink-router, branch qnx-platform at e7e4f15 (13 commits on 5e38c7a), built
+with this recipe (nto-x86_64-o) and googletest 1.13.0 from ports/googletest,
+run on QNX 8.0 x86_64 in a QEMU virtual machine, each program three times:
+
+mainloop_test   2 tests from 1 test suite:   2 passed, 0 failed (3 of 3 runs)
+endpoints_test  28 tests from 6 test suites: 28 passed, 0 failed (3 of 3 runs)
+eventloop_test  5 tests from 1 test suite:   5 passed, 0 failed (3 of 3 runs)
+
+No test was skipped or disabled. The run used the branch's previous head;
+the test programs built from e7e4f15 are byte-for-byte the same.
