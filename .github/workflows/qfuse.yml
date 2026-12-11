@@ -36,8 +36,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gowtham0992/qfuse
-          ref: 3a5049f96b08037083f84fd77d7e6a9a793a4d82
+          ref: fc6ede9e663a65ecc77ef0d4f3f7aa0706cf4371
           path: qfuse
+
+      # fuse-3.16.2: QFuse uses 13 of its files, each checked against a
+      # SHA-256 pinned in QFuse's upstream.lock.json.
+      - name: Checkout libfuse
+        uses: actions/checkout@v4
+        with:
+          repository: libfuse/libfuse
+          ref: 7a92727d97c10290b3501d86a194738973edb61d
+          path: libfuse
 
       - name: Build qfuse
         shell: bash

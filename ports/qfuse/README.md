@@ -13,11 +13,15 @@ and s3fs; see the QFuse repository for those and for its test results.
 - QNX SDP 8.0 (x86_64 and aarch64le)
 
 # Git commit:
-- `3a5049f96b08037083f84fd77d7e6a9a793a4d82` (tag v0.9.2; the workflow builds this commit)
+- QFuse `fc6ede9e663a65ecc77ef0d4f3f7aa0706cf4371` (tag v0.9.3; the workflow builds this commit)
+- libfuse `7a92727d97c10290b3501d86a194738973edb61d` (tag fuse-3.16.2)
 
 ## Dependencies
-- python3 and curl on the host: the build fetches the libfuse 3.16.2 headers it
-  needs from GitHub and checks them against hashes pinned in QFuse.
+- python3 on the host.
+- A libfuse checkout at fuse-3.16.2 beside the QFuse one (or anywhere, with
+  `LIBFUSE_ROOT=<path>`). QFuse uses 13 of its files: headers, the option parser,
+  the logger, examples and licence texts. The build copies them from the checkout and stops
+  if one does not match the SHA-256 pinned in QFuse. Nothing is downloaded.
 
 **NOTE**: The installed `fuse3.pc` and `qfuse-dirent.pc` use `PREFIX`, the path on
 the target. Set `PKG_CONFIG_SYSROOT_DIR` to the install root for your CPU (for
@@ -42,7 +46,8 @@ source ~/qnx800/qnxsdp-env.sh
 # Clone qfuse
 cd ~/qnx_workspace
 git clone https://github.com/gowtham0992/qfuse.git
-git -C qfuse checkout 3a5049f96b08037083f84fd77d7e6a9a793a4d82
+git -C qfuse checkout fc6ede9e663a65ecc77ef0d4f3f7aa0706cf4371
+git clone --branch fuse-3.16.2 --depth 1 https://github.com/libfuse/libfuse.git
 
 # Build and install qfuse
 make -C build-files/ports/qfuse install
@@ -54,7 +59,8 @@ make -C build-files/ports/qfuse install
 mkdir -p ~/qnx_workspace && cd qnx_workspace
 git clone https://github.com/qnx-ports/build-files.git
 git clone https://github.com/gowtham0992/qfuse.git
-git -C qfuse checkout 3a5049f96b08037083f84fd77d7e6a9a793a4d82
+git -C qfuse checkout fc6ede9e663a65ecc77ef0d4f3f7aa0706cf4371
+git clone --branch fuse-3.16.2 --depth 1 https://github.com/libfuse/libfuse.git
 
 # source qnxsdp-env.sh
 source ~/qnx800/qnxsdp-env.sh

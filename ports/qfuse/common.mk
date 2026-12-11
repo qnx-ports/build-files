@@ -7,6 +7,10 @@ NAME=qfuse
 
 QNX_PROJECT_ROOT ?= $(PRODUCT_ROOT)/../../$(NAME)
 
+#A libfuse checkout at the release QFuse pins (fuse-3.16.2).
+#QFuse uses 13 of its files and checks each against a SHA-256.
+LIBFUSE_ROOT ?= $(PRODUCT_ROOT)/../../libfuse
+
 #$(INSTALL_ROOT_$(OS)) is pointing to $QNX_TARGET
 #by default, unless it was manually re-routed to
 #a staging area by setting both INSTALL_ROOT_nto
@@ -31,6 +35,7 @@ ifndef NO_TARGET_OVERRIDE
 #qfuse-unmount with qcc for this CPU, then installs them with the
 #FUSE and QFuse headers and pkg-config files.
 $(NAME)_all:
+	python3 $(PROJECT_ROOT)/copy-libfuse.py $(LIBFUSE_ROOT) $(QNX_PROJECT_ROOT)
 	$(QNX_PROJECT_ROOT)/scripts/build-native.sh build $(CPUVARDIR) $(CURDIR)/build
 
 install: $(NAME)_all
