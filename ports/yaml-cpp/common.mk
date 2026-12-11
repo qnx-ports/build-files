@@ -93,10 +93,7 @@ install check: yaml-cpp_all
 	@cd build && make VERBOSE=1 install $(MAKE_ARGS)
 ifeq ($(BUILD_TESTING),ON)
 	@mkdir -p $(TEST_DIR)
-	@cd build && grep -rh '^add_test' --include=CTestTestfile.cmake . | sed -E 's/^add_test\([^ ]+ "([^"]+)".*/\1/' | grep -F "$$(pwd)/" | sort -u | xargs -r -I{} cp {} $(TEST_DIR)/
-	@if [ -f $(PROJECT_ROOT)/qnxtests.sh ]; then cp $(PROJECT_ROOT)/qnxtests.sh $(TEST_DIR)/; fi
-	@[ ! -f $(PROJECT_ROOT)/qnxtests.sh ] || sed -nE 's/^(INVERT=1 )?run .+ [0-9]+ \.\/([^ ;]+).*/\2/p' $(PROJECT_ROOT)/qnxtests.sh | sort -u | \
-	  while read b; do [ -e "$(TEST_DIR)/$$b" ] || find build -type f -name "$$b" -perm -u+x | head -n1 | xargs -r -I{} cp {} $(TEST_DIR)/; done
+	@cp $(PROJECT_ROOT)/qnxtests.sh build/test/yaml-cpp-tests $(TEST_DIR)/
 	@find build -name 'lib*.so*' -not -path '*/CMakeFiles/*' -exec cp -P {} $(TEST_DIR)/ \;
 	@echo Tests, qnxtests.sh and shared libraries installed to $(TEST_DIR)
 endif
