@@ -6,6 +6,8 @@ Only the core is built. The Python web server, the Python plugins (Modbus, OPC U
 
 **NOTE**: QNX ports are only supported from a Linux host operating system
 
+Built and tested with SDP 8.0 only. SDP 7.1 has not been tried, so the workflow builds for 8.0.
+
 ## Patches
 
 | Patch | Why | Upstream |
@@ -74,12 +76,20 @@ make -C build-files/ports/openplc-runtime install
 `plc_main` works from its current directory, like on Linux: it loads the PLC program from `./build/libplc_*.so` and the plugins listed in `./plugins.conf`.
 
 ```bash
+# On the host
+TARGET_HOST=<target-ip-or-hostname>
+CPU=x86_64   # or aarch64le
+ssh root@$TARGET_HOST "mkdir -p /var/run/openplc /data/openplc/build /data/openplc/lib"
+scp $QNX_TARGET/$CPU/usr/local/bin/plc_main root@$TARGET_HOST:/data/openplc/
+scp $QNX_TARGET/$CPU/usr/lib/libc++.so.2 $QNX_TARGET/$CPU/usr/lib/libpython3.13.so.1.0 root@$TARGET_HOST:/data/openplc/lib/
+# also copy a program module, libplc_<name>.so, to /data/openplc/build/
+
 # On the target
-mkdir -p /var/run/openplc /data/openplc/build /data/openplc/lib
 cd /data/openplc
-# copy plc_main here, the two libraries to lib/ and a program module to build/
 LD_LIBRARY_PATH=/data/openplc/lib ./plc_main --print-logs
 ```
+
+The run was tested as root on the QEMU target. Running as another user, such as `qnxuser`, has not been tested.
 
 START, STOP and the other commands go over the Unix socket `/var/run/openplc/plc_runtime.socket`, as on Linux.
 
