@@ -31,7 +31,7 @@ jobs:
     - name: Parse branch name
       id: parse
       run: |
-        if [[ "${{ github.head_ref }}" != '' ]]; then
+        if [[ -n "$GITHUB_HEAD_REF" ]]; then
           echo "branch=${GITHUB_HEAD_REF##*/}" >> $GITHUB_OUTPUT
         else
           echo "branch=main" >> $GITHUB_OUTPUT
