@@ -67,9 +67,9 @@ jobs:
         make -C build-files/ports/googletest install
         cd boost/tools/build
         git apply ../../../build-files/ports/boost/tools_qnx.patch
-        cd WORKSPACE
+        cd "$WORKSPACE"
         cd boost/libs/asio && git apply ../../../build-files/ports/boost/asio_1.82.0_qnx.patch
-        cd WORKSPACE
+        cd "$WORKSPACE"
         QNX_PROJECT_ROOT="$(pwd)/boost" make -C build-files/ports/boost install
         cd build-files/ports/ros2/ros2-humble
         export LD_PRELOAD=$LD_PRELOAD:/usr/lib/x86_64-linux-gnu/libzstd.so
