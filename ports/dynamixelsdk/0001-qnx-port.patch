@@ -1,0 +1,506 @@
+diff --git a/c/CMakeLists.txt b/c/CMakeLists.txt
+index 7670f5f..51c7683 100644
+--- a/c/CMakeLists.txt
++++ b/c/CMakeLists.txt
+@@ -39,6 +39,10 @@ elseif(APPLE)
+   set(_dxl_platform_sources
+     src/dynamixel_sdk/port_handler_mac.c
+   )
++elseif(CMAKE_SYSTEM_NAME STREQUAL "QNX")
++  set(_dxl_platform_sources
++    src/dynamixel_sdk/port_handler_qnx.c
++  )
+ else()
+   set(_dxl_platform_sources
+     src/dynamixel_sdk/port_handler_linux.c
+@@ -68,7 +72,7 @@ set_target_properties(dynamixel_sdk_c PROPERTIES
+   OUTPUT_NAME "dxl_c"
+ )
+ 
+-if(UNIX AND NOT APPLE)
++if(UNIX AND NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")  # QNX: clock_gettime is in libc
+   target_link_libraries(dynamixel_sdk_c PRIVATE rt)
+ endif()
+ 
+diff --git a/c/include/dynamixel_sdk/port_handler.h b/c/include/dynamixel_sdk/port_handler.h
+index 8cd5e47..2a2606d 100644
+--- a/c/include/dynamixel_sdk/port_handler.h
++++ b/c/include/dynamixel_sdk/port_handler.h
+@@ -19,7 +19,7 @@
+ #ifndef DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_PORTHANDLER_C_H_
+ #define DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_PORTHANDLER_C_H_
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #define WINDECLSPEC
+ #elif defined(__APPLE__)
+ #define WINDECLSPEC
+@@ -62,7 +62,7 @@ WINDECLSPEC char   *getPortName             (int port_num);
+ WINDECLSPEC uint8_t setBaudRate             (int port_num, const int baudrate);
+ WINDECLSPEC int     getBaudRate             (int port_num);
+ 
+-#if defined(__linux__) || defined(__APPLE__)
++#if defined(__linux__) || defined(__APPLE__) || defined(__QNX__)
+ WINDECLSPEC int     getBytesAvailable       (int port_num);
+ #endif
+ 
+diff --git a/c/include/dynamixel_sdk/port_handler_qnx.h b/c/include/dynamixel_sdk/port_handler_qnx.h
+new file mode 100644
+index 0000000..df45000
+--- /dev/null
++++ b/c/include/dynamixel_sdk/port_handler_qnx.h
+@@ -0,0 +1,51 @@
++/*******************************************************************************
++* Copyright 2017 ROBOTIS CO., LTD.
++*
++* Licensed under the Apache License, Version 2.0 (the "License");
++* you may not use this file except in compliance with the License.
++* You may obtain a copy of the License at
++*
++*     http://www.apache.org/licenses/LICENSE-2.0
++*
++* Unless required by applicable law or agreed to in writing, software
++* distributed under the License is distributed on an "AS IS" BASIS,
++* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++* See the License for the specific language governing permissions and
++* limitations under the License.
++*******************************************************************************/
++
++/* Author: Ryu Woon Jung (Leon) */
++
++#ifndef DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_QNX_PORTHANDLERMAC_C_H_
++#define DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_QNX_PORTHANDLERMAC_C_H_
++
++
++#include "port_handler.h"
++
++int portHandlerQnx            (const char *port_name);
++
++uint8_t setupPortQnx          (int port_num, const int cflag_baud);
++
++double  getCurrentTimeQnx     ();
++double  getTimeSinceStartQnx  (int port_num);
++
++uint8_t openPortQnx           (int port_num);
++void    closePortQnx          (int port_num);
++void    clearPortQnx          (int port_num);
++
++void    setPortNameQnx        (int port_num, const char *port_name);
++char   *getPortNameQnx        (int port_num);
++
++uint8_t setBaudRateQnx        (int port_num, const int baudrate);
++int     getBaudRateQnx        (int port_num);
++
++int     getBytesAvailableQnx  (int port_num);
++
++int     readPortQnx           (int port_num, uint8_t *packet, int length);
++int     writePortQnx          (int port_num, uint8_t *packet, int length);
++
++void    setPacketTimeoutQnx     (int port_num, uint16_t packet_length);
++void    setPacketTimeoutMSecQnx (int port_num, double msec);
++uint8_t isPacketTimeoutQnx      (int port_num);
++
++#endif /* DYNAMIXEL_SDK_INCLUDE_DYNAMIXEL_SDK_QNX_PORTHANDLERMAC_C_H_ */
+diff --git a/c/src/dynamixel_sdk/group_bulk_read.c b/c/src/dynamixel_sdk/group_bulk_read.c
+index 900e0b9..d82f6d3 100644
+--- a/c/src/dynamixel_sdk/group_bulk_read.c
++++ b/c/src/dynamixel_sdk/group_bulk_read.c
+@@ -19,7 +19,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #include "group_bulk_read.h"
+ #elif defined(__APPLE__)
+ #include "group_bulk_read.h"
+diff --git a/c/src/dynamixel_sdk/group_bulk_write.c b/c/src/dynamixel_sdk/group_bulk_write.c
+index d602cc8..620f863 100644
+--- a/c/src/dynamixel_sdk/group_bulk_write.c
++++ b/c/src/dynamixel_sdk/group_bulk_write.c
+@@ -18,7 +18,7 @@
+ 
+ #include <stdlib.h>
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #include "group_bulk_write.h"
+ #elif defined(__APPLE__)
+ #include "group_bulk_write.h"
+diff --git a/c/src/dynamixel_sdk/group_sync_read.c b/c/src/dynamixel_sdk/group_sync_read.c
+index 9b0dbc3..9df121f 100644
+--- a/c/src/dynamixel_sdk/group_sync_read.c
++++ b/c/src/dynamixel_sdk/group_sync_read.c
+@@ -18,7 +18,7 @@
+ 
+ #include <stdlib.h>
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #include "group_sync_read.h"
+ #elif defined(__APPLE__)
+ #include "group_sync_read.h"
+diff --git a/c/src/dynamixel_sdk/group_sync_write.c b/c/src/dynamixel_sdk/group_sync_write.c
+index df7cfa6..134b8c0 100644
+--- a/c/src/dynamixel_sdk/group_sync_write.c
++++ b/c/src/dynamixel_sdk/group_sync_write.c
+@@ -18,7 +18,7 @@
+ 
+ #include <stdlib.h>
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #include "group_sync_write.h"
+ #elif defined(__APPLE__)
+ #include "group_sync_write.h"
+diff --git a/c/src/dynamixel_sdk/packet_handler.c b/c/src/dynamixel_sdk/packet_handler.c
+index 295dc64..b0bfd7e 100644
+--- a/c/src/dynamixel_sdk/packet_handler.c
++++ b/c/src/dynamixel_sdk/packet_handler.c
+@@ -18,7 +18,7 @@
+ 
+ #include <stdlib.h>
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #include "packet_handler.h"
+ #include "protocol1_packet_handler.h"
+ #include "protocol2_packet_handler.h"
+diff --git a/c/src/dynamixel_sdk/port_handler.c b/c/src/dynamixel_sdk/port_handler.c
+index 9424ceb..f53227b 100644
+--- a/c/src/dynamixel_sdk/port_handler.c
++++ b/c/src/dynamixel_sdk/port_handler.c
+@@ -44,6 +44,35 @@ void    setPacketTimeout    (int port_num, uint16_t packet_length) { setPacketTi
+ void    setPacketTimeoutMSec(int port_num, double msec) { setPacketTimeoutMSecLinux(port_num, msec); }
+ uint8_t isPacketTimeout     (int port_num) { return isPacketTimeoutLinux(port_num); }
+ 
++#elif defined(__QNX__)
++#include "port_handler.h"
++#include "port_handler_qnx.h"
++
++int     g_used_port_num = 0;
++uint8_t *g_is_using = NULL;
++
++int     portHandler         (const char *port_name) { return portHandlerQnx(port_name); }
++
++uint8_t openPort            (int port_num) { return openPortQnx(port_num); }
++void    closePort           (int port_num) { closePortQnx(port_num); }
++void    clearPort           (int port_num) { clearPortQnx(port_num); }
++
++void    setPortName         (int port_num, const char *port_name) { setPortNameQnx(port_num, port_name); }
++char   *getPortName         (int port_num) { return getPortNameQnx(port_num); }
++
++uint8_t setBaudRate         (int port_num, const int baudrate) { return setBaudRateQnx(port_num, baudrate); }
++int     getBaudRate         (int port_num) { return getBaudRateQnx(port_num); }
++
++int     getBytesAvailable   (int port_num) { return getBytesAvailableQnx(port_num); }
++
++int     readPort            (int port_num, uint8_t *packet, int length) { return readPortQnx(port_num, packet, length); }
++int     writePort           (int port_num, uint8_t *packet, int length) { return writePortQnx(port_num, packet, length); }
++
++void    setPacketTimeout    (int port_num, uint16_t packet_length) { setPacketTimeoutQnx(port_num, packet_length); }
++void    setPacketTimeoutMSec(int port_num, double msec) { setPacketTimeoutMSecQnx(port_num, msec); }
++uint8_t isPacketTimeout     (int port_num) { return isPacketTimeoutQnx(port_num); }
++
++
+ #elif defined(__APPLE__)
+ #include "port_handler.h"
+ #include "port_handler_mac.h"
+diff --git a/c/src/dynamixel_sdk/port_handler_qnx.c b/c/src/dynamixel_sdk/port_handler_qnx.c
+new file mode 100644
+index 0000000..a6c5c45
+--- /dev/null
++++ b/c/src/dynamixel_sdk/port_handler_qnx.c
+@@ -0,0 +1,266 @@
++/*******************************************************************************
++* Copyright 2017 ROBOTIS CO., LTD.
++*
++* Licensed under the Apache License, Version 2.0 (the "License");
++* you may not use this file except in compliance with the License.
++* You may obtain a copy of the License at
++*
++*     http://www.apache.org/licenses/LICENSE-2.0
++*
++* Unless required by applicable law or agreed to in writing, software
++* distributed under the License is distributed on an "AS IS" BASIS,
++* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++* See the License for the specific language governing permissions and
++* limitations under the License.
++*******************************************************************************/
++
++/* Author: Ryu Woon Jung (Leon) */
++
++#if defined(__QNX__)
++
++#include <stdio.h>
++#include <fcntl.h>
++#include <string.h>
++#include <stdlib.h>
++#include <unistd.h>
++#include <termios.h>
++#include <time.h>
++#include <sys/time.h>
++#include <errno.h>
++#include <poll.h>
++#include <sys/ioctl.h>
++
++
++#include "port_handler_qnx.h"
++
++#define LATENCY_TIMER   16  // msec (USB latency timer)
++                            // You should adjust the latency timer value.
++                            // When you are going to use sync / bulk read, the latency timer should be loosen.
++                            // the lower latency timer value, the faster communication speed.
++
++
++typedef struct
++{
++  int     socket_fd;
++  int     baudrate;
++  char    port_name[100];
++
++  double  packet_start_time;
++  double  packet_timeout;
++  double  tx_time_per_byte;
++}PortData;
++
++static PortData *portData;
++
++int portHandlerQnx(const char *port_name)
++{
++  int port_num;
++
++  if (portData == NULL)
++  {
++    port_num = 0;
++    g_used_port_num = 1;
++    portData = (PortData *)calloc(1, sizeof(PortData));
++    g_is_using = (uint8_t*)calloc(1, sizeof(uint8_t));
++  }
++  else
++  {
++    for (port_num = 0; port_num < g_used_port_num; port_num++)
++    {
++      if (!strcmp(portData[port_num].port_name, port_name))
++        break;
++    }
++
++    if (port_num == g_used_port_num)
++    {
++      for (port_num = 0; port_num < g_used_port_num; port_num++)
++      {
++        if (portData[port_num].socket_fd != -1)
++          break;
++      }
++
++      if (port_num == g_used_port_num)
++      {
++        g_used_port_num++;
++        portData = (PortData*)realloc(portData, g_used_port_num * sizeof(PortData));
++        g_is_using = (uint8_t*)realloc(g_is_using, g_used_port_num * sizeof(uint8_t));
++      }
++    }
++    else
++    {
++      printf("[PortHandler setup] The port number %d has same device name... reinitialize port number %d!!\n", port_num, port_num);
++    }
++  }
++
++  portData[port_num].socket_fd = -1;
++  portData[port_num].baudrate = DEFAULT_BAUDRATE;
++  portData[port_num].packet_start_time = 0.0;
++  portData[port_num].packet_timeout = 0.0;
++  portData[port_num].tx_time_per_byte = 0.0;
++
++  g_is_using[port_num] = False;
++
++  setPortNameQnx(port_num, port_name);
++
++  return port_num;
++}
++
++uint8_t openPortQnx(int port_num)
++{
++  return setBaudRateQnx(port_num, portData[port_num].baudrate);
++}
++
++void closePortQnx(int port_num)
++{
++  if (portData[port_num].socket_fd != -1)
++  {
++    close(portData[port_num].socket_fd);
++    portData[port_num].socket_fd = -1;
++  }
++}
++
++void clearPortQnx(int port_num)
++{
++  tcflush(portData[port_num].socket_fd, TCIFLUSH);
++}
++
++void setPortNameQnx(int port_num, const char *port_name)
++{
++  strcpy(portData[port_num].port_name, port_name);
++}
++
++char *getPortNameQnx(int port_num)
++{
++  return portData[port_num].port_name;
++}
++
++uint8_t setBaudRateQnx(int port_num, const int baudrate)
++{
++  closePortQnx(port_num);
++  portData[port_num].baudrate = baudrate;
++  return setupPortQnx(port_num, baudrate);  // QNX: speed_t is the baud rate itself
++}
++
++int getBaudRateQnx(int port_num)
++{
++  return portData[port_num].baudrate;
++}
++
++int getBytesAvailableQnx(int port_num)
++{
++  int bytes_available;
++  ioctl(portData[port_num].socket_fd, FIONREAD, &bytes_available);
++  return bytes_available;
++}
++
++int readPortQnx(int port_num, uint8_t *packet, int length)
++{
++  struct pollfd pfd;
++  int ready;
++  int read_length;
++
++  if (length <= 0)
++    return 0;
++
++  pfd.fd = portData[port_num].socket_fd;
++  pfd.events = POLLIN;
++  pfd.revents = 0;
++
++  ready = poll(&pfd, 1, 1);
++  if (ready <= 0)
++  {
++    if (ready == 0 || errno == EINTR)
++      return 0;
++
++    return -1;
++  }
++
++  read_length = read(portData[port_num].socket_fd, packet, length);
++  if (read_length >= 0)
++    return read_length;
++
++  if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
++    return 0;
++
++  return -1;
++}
++
++int writePortQnx(int port_num, uint8_t *packet, int length)
++{
++  return write(portData[port_num].socket_fd, packet, length);
++}
++
++void setPacketTimeoutQnx(int port_num, uint16_t packet_length)
++{
++  portData[port_num].packet_start_time = getCurrentTimeQnx();
++  portData[port_num].packet_timeout = (portData[port_num].tx_time_per_byte * (double)packet_length) + (LATENCY_TIMER * 2.0) + 2.0;
++}
++
++void setPacketTimeoutMSecQnx(int port_num, double msec)
++{
++  portData[port_num].packet_start_time = getCurrentTimeQnx();
++  portData[port_num].packet_timeout = msec;
++}
++
++uint8_t isPacketTimeoutQnx(int port_num)
++{
++  if (getTimeSinceStartQnx(port_num) > portData[port_num].packet_timeout)
++  {
++    portData[port_num].packet_timeout = 0;
++    return True;
++  }
++  return False;
++}
++
++double getCurrentTimeQnx()
++{
++  struct timespec tv;
++  clock_gettime(CLOCK_MONOTONIC, &tv);  // monotonic: packet timeouts must not jump with the wall clock
++  return ((double)tv.tv_sec * 1000.0 + (double)tv.tv_nsec * 0.001 * 0.001);
++}
++
++double getTimeSinceStartQnx(int port_num)
++{
++  double time_since_start;
++
++  time_since_start = getCurrentTimeQnx() - portData[port_num].packet_start_time;
++  if (time_since_start < 0.0)
++    portData[port_num].packet_start_time = getCurrentTimeQnx();
++
++  return time_since_start;
++}
++
++uint8_t setupPortQnx(int port_num, int cflag_baud)
++{
++  struct termios newtio;
++
++  portData[port_num].socket_fd = open(portData[port_num].port_name, O_RDWR | O_NOCTTY | O_NONBLOCK);
++
++  if (portData[port_num].socket_fd < 0)
++  {
++    printf("[PortHandlerQnx::SetupPort] Error opening serial port!\n");
++    return False;
++  }
++
++  memset(&newtio, 0, sizeof(newtio)); // clear struct for new port settings
++
++  newtio.c_cflag = CS8 | CLOCAL | CREAD;
++  newtio.c_iflag = IGNPAR;
++  newtio.c_oflag = 0;
++  newtio.c_lflag = 0;
++  newtio.c_cc[VTIME] = 0;
++  newtio.c_cc[VMIN] = 0;
++  cfsetispeed(&newtio, cflag_baud);
++  cfsetospeed(&newtio, cflag_baud);
++
++  // clean the buffer and activate the settings for the port
++  tcflush(portData[port_num].socket_fd, TCIFLUSH);
++  tcsetattr(portData[port_num].socket_fd, TCSANOW, &newtio);
++
++  portData[port_num].tx_time_per_byte = (1000.0 / (double)portData[port_num].baudrate) * 10.0;
++  return True;
++}
++
++
++
++#endif
+diff --git a/c/src/dynamixel_sdk/protocol1_packet_handler.c b/c/src/dynamixel_sdk/protocol1_packet_handler.c
+index b7d2e89..64b4fa5 100644
+--- a/c/src/dynamixel_sdk/protocol1_packet_handler.c
++++ b/c/src/dynamixel_sdk/protocol1_packet_handler.c
+@@ -16,7 +16,7 @@
+ 
+ /* Author: Ryu Woon Jung (Leon) */
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #include "protocol1_packet_handler.h"
+ #elif defined(__APPLE__)
+ #include "protocol1_packet_handler.h"
+diff --git a/c/src/dynamixel_sdk/protocol2_packet_handler.c b/c/src/dynamixel_sdk/protocol2_packet_handler.c
+index 80b8fed..cb0e1f6 100644
+--- a/c/src/dynamixel_sdk/protocol2_packet_handler.c
++++ b/c/src/dynamixel_sdk/protocol2_packet_handler.c
+@@ -16,7 +16,7 @@
+ 
+ /* Author: Ryu Woon Jung (Leon) */
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__QNX__)
+ #include <unistd.h>
+ #include "protocol2_packet_handler.h"
+ #elif defined(__APPLE__)
