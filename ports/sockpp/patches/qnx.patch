@@ -1,0 +1,118 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b6f828f..7780473 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -79,6 +79,8 @@ add_subdirectory(src)
+ if(WIN32)
+ 	set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+ 	set(LIBS_SYSTEM ws2_32)
++elseif(QNX)
++	set(LIBS_SYSTEM socket)
+ endif()
+ 
+ # --- Collect the targets names ---
+@@ -113,6 +115,11 @@ if(${SOCKPP_BUILD_SHARED})
+ 
+ 	target_link_libraries(${SOCKPP_SHARED_LIBRARY} PUBLIC ${LIBS_SYSTEM})
+ 
++	if(QNX)
++		# sockaddr_in6 is hidden in strict -std=c++NN mode without it
++		target_compile_definitions(${SOCKPP_SHARED_LIBRARY} PUBLIC _QNX_SOURCE)
++	endif()
++
+ 	set_target_properties(${SOCKPP_SHARED_LIBRARY} PROPERTIES
+ 		VERSION ${PROJECT_VERSION}
+ 		SOVERSION ${PROJECT_VERSION_MAJOR}
+@@ -138,6 +145,11 @@ if(${SOCKPP_BUILD_STATIC})
+ 
+ 	target_link_libraries(${SOCKPP_STATIC_LIBRARY} PUBLIC ${LIBS_SYSTEM})
+ 
++	if(QNX)
++		# sockaddr_in6 is hidden in strict -std=c++NN mode without it
++		target_compile_definitions(${SOCKPP_STATIC_LIBRARY} PUBLIC _QNX_SOURCE)
++	endif()
++
+ 	set_target_properties(${SOCKPP_STATIC_LIBRARY} PROPERTIES
+ 		CXX_EXTENSIONS OFF
+ 	)
+diff --git a/include/sockpp/sock_address.h b/include/sockpp/sock_address.h
+index 863a8ba..0876615 100644
+--- a/include/sockpp/sock_address.h
++++ b/include/sockpp/sock_address.h
+@@ -128,7 +128,7 @@ public:
+ 	 * @throws std::length_error if `n` is greater than the maximum size of
+ 	 *  		  an address.
+ 	 */
+-	sock_address_any(const sockaddr* addr, socklen_t n) {
++	sock_address_any(const sockaddr* addr, socklen_t n) : addr_{} {
+ 		if (n > MAX_SZ)
+ 			throw std::length_error("Address length out of range");
+         std::memcpy(&addr_, addr, sz_ = n);
+@@ -140,7 +140,7 @@ public:
+ 	 * @throws std::length_error if `n` is greater than the maximum size of
+ 	 *  		  an address.
+ 	 */
+-	sock_address_any(const sockaddr_storage& addr, socklen_t n) {
++	sock_address_any(const sockaddr_storage& addr, socklen_t n) : addr_{} {
+ 		if (n > MAX_SZ)
+ 			throw std::length_error("Address length out of range");
+         std::memcpy(&addr_, &addr, sz_ = n);
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 2b56aa2..4fc0f5a 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -62,6 +62,10 @@ endif()
+ 
+ target_compile_features(sockpp-objs PUBLIC cxx_std_14)
+ 
++if(QNX)
++	target_compile_definitions(sockpp-objs PUBLIC _QNX_SOURCE)
++endif()
++
+ # Position indepence is only necessary for older compilers, but doesn't hurt
+ set_target_properties(sockpp-objs 
+ 	PROPERTIES 
+diff --git a/src/inet6_address.cpp b/src/inet6_address.cpp
+index be9ed52..3d688bf 100644
+--- a/src/inet6_address.cpp
++++ b/src/inet6_address.cpp
+@@ -89,7 +89,7 @@ void inet6_address::create(const in6_addr& addr, in_port_t port)
+     addr_.sin6_flowinfo = 0;
+     addr_.sin6_addr = addr;
+     addr_.sin6_port = htons(port);
+-	#if defined(__APPLE__) || defined(BSD)
++	#if defined(__APPLE__) || defined(BSD) || defined(__QNX__)
+ 		addr_.sin6_len = (uint8_t) SZ;
+ 	#endif
+ 
+@@ -104,7 +104,7 @@ void inet6_address::create(const string& saddr, in_port_t port)
+     addr_.sin6_flowinfo = 0;
+ 	addr_.sin6_addr = resolve_name(saddr.c_str());
+ 	addr_.sin6_port = htons(port);
+-	#if defined(__APPLE__) || defined(BSD)
++	#if defined(__APPLE__) || defined(BSD) || defined(__QNX__)
+ 		addr_.sin6_len = (uint8_t) SZ;
+ 	#endif
+ }
+diff --git a/src/inet_address.cpp b/src/inet_address.cpp
+index 6e04103..4880a1e 100644
+--- a/src/inet_address.cpp
++++ b/src/inet_address.cpp
+@@ -87,7 +87,7 @@ void inet_address::create(uint32_t addr, in_port_t port)
+ 	addr_.sin_family = AF_INET;
+ 	addr_.sin_addr.s_addr = htonl(addr);
+ 	addr_.sin_port = htons(port);
+-	#if defined(__APPLE__) || defined(BSD)
++	#if defined(__APPLE__) || defined(BSD) || defined(__QNX__)
+ 		addr_.sin_len = (uint8_t) SZ;
+ 	#endif
+ }
+@@ -100,7 +100,7 @@ void inet_address::create(const std::string& saddr, in_port_t port)
+ 	addr_.sin_family = AF_INET;
+ 	addr_.sin_addr.s_addr = resolve_name(saddr.c_str());
+ 	addr_.sin_port = htons(port);
+-	#if defined(__APPLE__) || defined(BSD)
++	#if defined(__APPLE__) || defined(BSD) || defined(__QNX__)
+ 		addr_.sin_len = (uint8_t) SZ;
+ 	#endif
+ }
