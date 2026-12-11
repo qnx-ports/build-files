@@ -72,6 +72,8 @@ function hook_make {
     if [ "${make_cmds}" = "install" ]; then
         make ${JLEVEL:+-j${JLEVEL}} all || exit 1
         make ${JLEVEL:+-j${JLEVEL}} install-exec || exit 1
+        # Headers too, so other ports can build against CUnit (find_package(CUnit))
+        make -C CUnit/Headers install || exit 1
         # Clean up .la files
         find "${INSTALL_ROOT_nto}" -name "*.la" -exec rm -f {} \;
     else

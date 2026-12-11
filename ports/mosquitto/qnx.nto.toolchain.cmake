@@ -41,3 +41,8 @@ set(CMAKE_SKIP_RPATH TRUE CACHE BOOL "If set, runtime paths are not added when u
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+
+#FindOpenSSL reports $QNX_TARGET/usr/include, and an explicit -I for it puts the C headers ahead of
+#libc++'s wrappers (<cstdlib> then fails in the C++ binding). Mark it implicit, as the ROS 2 ports do.
+set(CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES ${CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES} ${QNX_TARGET}/usr/include)
+set(CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES} ${QNX_TARGET}/usr/include)
