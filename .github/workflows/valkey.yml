@@ -1,0 +1,57 @@
+name: valkey
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/valkey.yml'
+      - 'ports/valkey/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/valkey.yml'
+      - 'ports/valkey/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'valkey')))
+    steps:
+    - name: Checkout build-files
+      uses: actions/checkout@v4
+      with:
+        path: build-files
+
+    - name: Checkout valkey
+      uses: actions/checkout@v4
+      with:
+        repository: valkey-io/valkey
+        ref: '9.2.1'
+        path: valkey
+
+    - name: Ensure CMake >= 3.24
+      shell: bash
+      run: |
+        CMAKE_VER="$(cmake --version | head -n1 | awk '{print $3}')"
+        echo "Host CMake version: ${CMAKE_VER}"
+        if [[ "$(printf '%s\n3.24.0\n' "${CMAKE_VER}" | sort -V | head -n1)" != "3.24.0" ]]; then
+          curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.7/cmake-3.31.7-linux-x86_64.tar.gz -o /tmp/cmake.tar.gz
+          tar -xzf /tmp/cmake.tar.gz -C /tmp
+          echo "/tmp/cmake-3.31.7-linux-x86_64/bin" >> "${GITHUB_PATH}"
+        fi
+
+    - name: Build valkey
+      shell: bash
+      run: |
+        source ~/qnx/800/qnxsdp-env.sh
+        QNX_PROJECT_ROOT="$(pwd)/valkey" make -C build-files/ports/valkey install JLEVEL=$(nproc)

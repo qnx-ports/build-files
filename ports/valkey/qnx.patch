@@ -1,0 +1,501 @@
+diff --git a/cmake/Modules/ValkeySetup.cmake b/cmake/Modules/ValkeySetup.cmake
+index 236799d..29f142f 100644
+--- a/cmake/Modules/ValkeySetup.cmake
++++ b/cmake/Modules/ValkeySetup.cmake
+@@ -98,8 +98,12 @@ macro (valkey_build_and_install_bin target sources ld_flags libs link_name)
+         target_link_libraries(${target} PRIVATE execinfo)
+     endif ()
+ 
+-    # Enable all warnings + fail on warning
+-    target_compile_options(${target} PRIVATE -Werror -Wall)
++    # Enable all warnings + fail on warning (except cross-compiling targets like QNX where libc header pragmas vary)
++    if (NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
++        target_compile_options(${target} PRIVATE -Werror -Wall)
++    else ()
++        target_compile_options(${target} PRIVATE -Wall)
++    endif ()
+ 
+     # Install cli tool and create a redis symbolic link
+     valkey_install_bin(${target})
+@@ -126,7 +130,7 @@ endif ()
+ # ----------------------------------------------------
+ 
+ if (NOT BUILD_MALLOC)
+-    if (APPLE)
++    if (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "QNX")
+         set(BUILD_MALLOC "libc")
+     elseif (UNIX)
+         set(BUILD_MALLOC "jemalloc")
+@@ -221,7 +225,7 @@ endif ()
+ set(BUILDING_ARM64 0)
+ set(BUILDING_ARM32 0)
+ 
+-if ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "arm64" OR "${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "aarch64")
++if ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "arm64" OR "${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "aarch64" OR "${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "aarch64le")
+     set(BUILDING_ARM64 1)
+ endif ()
+ 
+@@ -230,7 +234,7 @@ if ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "arm")
+ endif ()
+ 
+ message(STATUS "Building on ${CMAKE_HOST_SYSTEM_NAME}")
+-if (BUILDING_ARM64)
++if (BUILDING_ARM64 AND NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
+     message(STATUS "Compiling valkey for ARM64")
+     add_valkey_server_linker_option("-funwind-tables")
+ endif ()
+@@ -238,6 +242,10 @@ endif ()
+ if (APPLE)
+     add_valkey_server_linker_option("-Wl,-export_dynamic")
+     add_valkey_server_linker_option("-ldl")
++elseif (CMAKE_SYSTEM_NAME STREQUAL "QNX")
++    add_valkey_server_linker_option("-Wl,--export-dynamic")
++    add_valkey_server_linker_option("-lsocket")
++    add_valkey_server_linker_option("-lm")
+ elseif (UNIX)
+     add_valkey_server_linker_option("-rdynamic")
+     add_valkey_server_linker_option("-pthread")
+@@ -387,6 +395,8 @@ add_custom_target(
+ include(SourceFiles)
+ 
+ # Clear the below variables from the cache
++# Preserve toolchain/user CMAKE_C_FLAGS (e.g. QNX -Vgcc_nto* flags) for subdirectories before clearing cache
++set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
+ unset(CMAKE_C_FLAGS CACHE)
+ unset(VALKEY_SERVER_LDFLAGS CACHE)
+ unset(VALKEY_SERVER_CFLAGS CACHE)
+diff --git a/deps/libvalkey/CMakeLists.txt b/deps/libvalkey/CMakeLists.txt
+index 08c48d6..7f67367 100644
+--- a/deps/libvalkey/CMakeLists.txt
++++ b/deps/libvalkey/CMakeLists.txt
+@@ -32,7 +32,11 @@ SET(CMAKE_DEBUG_POSTFIX d)
+ 
+ # Set target-common flags
+ if(NOT WIN32)
+-  add_compile_options(-Werror -Wall -Wextra -pedantic)
++  if(NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
++    add_compile_options(-Werror -Wall -Wextra -pedantic)
++  else()
++    add_compile_options(-Wall -Wextra)
++  endif()
+   add_compile_options(-Wstrict-prototypes -Wwrite-strings -Wno-missing-field-initializers)
+ else()
+   add_definitions(-D_CRT_SECURE_NO_WARNINGS -DWIN32_LEAN_AND_MEAN)
+@@ -83,6 +87,8 @@ ELSEIF(CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
+     list(APPEND valkey_link_libraries m)
+ ELSEIF(CMAKE_SYSTEM_NAME MATCHES "SunOS")
+     list(APPEND valkey_link_libraries socket)
++ELSEIF(CMAKE_SYSTEM_NAME STREQUAL "QNX")
++    list(APPEND valkey_link_libraries socket)
+ ENDIF()
+ 
+ if(ENABLE_THREADS)
+diff --git a/deps/libvalkey/src/fmacros.h b/deps/libvalkey/src/fmacros.h
+index cedcd79..d4113f6 100644
+--- a/deps/libvalkey/src/fmacros.h
++++ b/deps/libvalkey/src/fmacros.h
+@@ -1,7 +1,11 @@
+ #ifndef VALKEY_FMACRO_H
+ #define VALKEY_FMACRO_H
+ 
+-#if !defined(_AIX) && !defined(__FreeBSD__)
++#if defined(__QNXNTO__)
++#ifndef _QNX_SOURCE
++#define _QNX_SOURCE
++#endif
++#elif !defined(_AIX) && !defined(__FreeBSD__)
+ #define _XOPEN_SOURCE 600
+ #define _POSIX_C_SOURCE 200112L
+ #endif
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 54824e2..d3dbfaf 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -51,7 +51,7 @@ if (NOT BUILD_LUA STREQUAL "no")
+ endif ()
+ unset(BUILD_LUA CACHE)
+ 
+-if (VALKEY_RELEASE_BUILD)
++if (VALKEY_RELEASE_BUILD AND NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
+     # Enable LTO for Release build
+     set_property(TARGET valkey-server PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+ endif ()
+diff --git a/src/Makefile b/src/Makefile
+index 92bf776..bc99754 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -234,6 +234,13 @@ ifeq ($(uname_S),Haiku)
+ 	FINAL_CFLAGS+= -DBSD_SOURCE
+ 	FINAL_LDFLAGS+= -lbsd -lnetwork
+ 	FINAL_LIBS+= -lpthread
++else
++ifeq ($(uname_S),QNX)
++	# QNX Neutrino OS 8.0 (threads and dlopen are in libc; networking in libsocket)
++	OPTIMIZATION=$(filter-out -flto -flto=auto -ffat-lto-objects,$(OPTIMIZATION))
++	FINAL_CFLAGS+= -D_QNX_SOURCE
++	FINAL_LDFLAGS+= -Wl,--export-dynamic
++	FINAL_LIBS+= -lsocket -lm
+ else
+ 	# All the other OSes (notably Linux)
+ 	FINAL_LDFLAGS+= -rdynamic
+@@ -248,6 +255,7 @@ endif
+ endif
+ endif
+ endif
++endif
+ 
+ ifdef OPENSSL_PREFIX
+ 	OPENSSL_CFLAGS=-I$(OPENSSL_PREFIX)/include
+diff --git a/src/ae.c b/src/ae.c
+index 5489407..5bb2ad7 100644
+--- a/src/ae.c
++++ b/src/ae.c
+@@ -60,10 +60,14 @@
+ #ifdef HAVE_KQUEUE
+ #include "ae_kqueue.c"
+ #else
++#ifdef HAVE_POLL
++#include "ae_poll.c"
++#else
+ #include "ae_select.c"
+ #endif
+ #endif
+ #endif
++#endif
+ 
+ #define AE_LOCK(eventLoop)                                         \
+     if ((eventLoop)->flags & AE_PROTECT_POLL) {                    \
+diff --git a/src/ae_poll.c b/src/ae_poll.c
+new file mode 100644
+index 0000000..b045782
+--- /dev/null
++++ b/src/ae_poll.c
+@@ -0,0 +1,140 @@
++/* POSIX poll(2) based ae.c module (ideal for QNX Neutrino 8.0, avoiding select() FD_SETSIZE limits)
++ *
++ * Copyright (c) 2026 Valkey-QNX Contributors
++ * SPDX-License-Identifier: BSD-3-Clause
++ */
++
++#include <poll.h>
++#include <errno.h>
++#include <string.h>
++
++typedef struct aeApiState {
++    int size;
++    int nfds;
++    struct pollfd *pfds;
++    int *fd_to_idx;
++} aeApiState;
++
++static aeApiState *aeApiCreate(int setsize) {
++    aeApiState *state = zmalloc(sizeof(aeApiState));
++    if (!state) return NULL;
++
++    state->pfds = zmalloc(sizeof(struct pollfd) * (size_t)setsize);
++    state->fd_to_idx = zmalloc(sizeof(int) * (size_t)setsize);
++    if (!state->pfds || !state->fd_to_idx) {
++        zfree(state->pfds);
++        zfree(state->fd_to_idx);
++        zfree(state);
++        return NULL;
++    }
++
++    state->size = setsize;
++    state->nfds = 0;
++    for (int i = 0; i < setsize; i++) {
++        state->fd_to_idx[i] = -1;
++    }
++    return state;
++}
++
++static int aeApiResize(aeApiState *state, int setsize) {
++    struct pollfd *new_pfds = zrealloc(state->pfds, sizeof(struct pollfd) * (size_t)setsize);
++    if (!new_pfds) return -1;
++    state->pfds = new_pfds;
++
++    int *new_map = zrealloc(state->fd_to_idx, sizeof(int) * (size_t)setsize);
++    if (!new_map) return -1;
++    state->fd_to_idx = new_map;
++
++    for (int i = state->size; i < setsize; i++) {
++        state->fd_to_idx[i] = -1;
++    }
++    state->size = setsize;
++    return 0;
++}
++
++static void aeApiFree(aeApiState *state) {
++    if (!state) return;
++    zfree(state->pfds);
++    zfree(state->fd_to_idx);
++    zfree(state);
++}
++
++static int aeApiAddEvent(aeApiState *state, int fd, int curr_mask, int add_mask) {
++    if (fd < 0 || fd >= state->size) return -1;
++
++    int mask = curr_mask | add_mask;
++    int idx = state->fd_to_idx[fd];
++    if (idx == -1) {
++        if (state->nfds >= state->size) return -1;
++        idx = state->nfds++;
++        state->fd_to_idx[fd] = idx;
++        state->pfds[idx].fd = fd;
++        state->pfds[idx].revents = 0;
++    }
++
++    short ev = 0;
++    if (mask & AE_READABLE) ev |= POLLIN;
++    if (mask & AE_WRITABLE) ev |= POLLOUT;
++    state->pfds[idx].events = ev;
++    return 0;
++}
++
++static void aeApiDelEvent(aeApiState *state, int fd, int curr_mask, int del_mask) {
++    if (fd < 0 || fd >= state->size) return;
++
++    int idx = state->fd_to_idx[fd];
++    if (idx == -1) return;
++
++    int mask = curr_mask & ~del_mask;
++    if (mask == AE_NONE) {
++        int last = --state->nfds;
++        if (idx != last) {
++            state->pfds[idx] = state->pfds[last];
++            state->fd_to_idx[state->pfds[idx].fd] = idx;
++        }
++        state->fd_to_idx[fd] = -1;
++    } else {
++        short ev = 0;
++        if (mask & AE_READABLE) ev |= POLLIN;
++        if (mask & AE_WRITABLE) ev |= POLLOUT;
++        state->pfds[idx].events = ev;
++    }
++}
++
++static int aeApiPoll(aeApiState *state, aeFiredEvent *fired, aeFileEvent *events, int setsize, int maxfd, struct timeval *tvp) {
++    AE_NOTUSED(events);
++    AE_NOTUSED(setsize);
++    AE_NOTUSED(maxfd);
++    int numevents = 0;
++
++    int timeout = tvp ? (int)(tvp->tv_sec * 1000 + (tvp->tv_usec + 999) / 1000) : -1;
++    int retval = poll(state->pfds, (nfds_t)state->nfds, timeout);
++    if (retval > 0) {
++        for (int i = 0; i < state->nfds && numevents < retval; i++) {
++            short rev = state->pfds[i].revents;
++            if (rev == 0) continue;
++
++            int mask = 0;
++            if (rev & POLLIN) mask |= AE_READABLE;
++            if (rev & POLLOUT) mask |= AE_WRITABLE;
++            if (rev & (POLLERR | POLLHUP | POLLNVAL)) mask |= AE_READABLE | AE_WRITABLE;
++
++            fired[numevents].fd = state->pfds[i].fd;
++            fired[numevents].mask = mask;
++            numevents++;
++        }
++    } else if (retval == -1 && errno != EINTR) {
++        panic("aeApiPoll: poll, %s", strerror(errno));
++    }
++
++    return numevents;
++}
++
++static char *aeApiName(void) {
++    return "poll";
++}
++
++static int aeApiGetPollFd(aeApiState *state) {
++    AE_NOTUSED(state);
++    return -1;
++}
+diff --git a/src/cli_common.c b/src/cli_common.c
+index 055b810..598224f 100644
+--- a/src/cli_common.c
++++ b/src/cli_common.c
+@@ -40,6 +40,7 @@
+ #include "sds.h"
+ #include <unistd.h>
+ #include <string.h>
++#include <strings.h>
+ #include <ctype.h>
+ #ifdef USE_OPENSSL
+ #include <openssl/ssl.h>
+diff --git a/src/config.c b/src/config.c
+index 7b01b09..7c64f0c 100644
+--- a/src/config.c
++++ b/src/config.c
+@@ -1821,7 +1821,7 @@ int rewriteConfigOverwriteFile(char *configfile, sds content) {
+         return retval;
+     }
+ 
+-#if defined(_GNU_SOURCE) && !defined(__HAIKU__)
++#if defined(_GNU_SOURCE) && !defined(__HAIKU__) && !defined(__QNXNTO__)
+     fd = mkostemp(tmp_conffile, O_CLOEXEC);
+ #else
+     /* There's a theoretical chance here to leak the FD if a module thread forks & execv in the middle */
+diff --git a/src/config.h b/src/config.h
+index 580b0ae..38030a2 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -101,7 +101,31 @@
+ #endif
+ 
+ /* Test for polling API */
+-#ifdef __linux__
++#if defined(__QNXNTO__)
++#include <limits.h>
++#include <strings.h>
++#ifndef IOV_MAX
++#define IOV_MAX 1024
++#endif
++#ifndef MIN
++#define MIN(a, b) ((a) < (b) ? (a) : (b))
++#endif
++#ifndef MAX
++#define MAX(a, b) ((a) > (b) ? (a) : (b))
++#endif
++#endif
++
++#ifdef VALKEY_FORCE_POLL
++#define HAVE_POLL 1
++#elif defined(__QNXNTO__)
++/* On QNX 8.0 (io-sock), allow opt-in kqueue or fallback to POSIX poll/select.
++ * POSIX poll() avoids QNX's default FD_SETSIZE=256 ceiling while working seamlessly with io-sock. */
++#if defined(VALKEY_QNX_USE_KQUEUE) && VALKEY_QNX_USE_KQUEUE
++#define HAVE_KQUEUE 1
++#elif !defined(VALKEY_QNX_USE_SELECT)
++#define HAVE_POLL 1
++#endif
++#elif defined(__linux__)
+ #define HAVE_EPOLL 1
+ #endif
+ 
+@@ -246,7 +270,7 @@ void setproctitle(const char *fmt, ...);
+ 
+ #if defined(__i386__) || defined(__x86_64__) || defined(__amd64__) || defined(vax) || defined(ns32000) ||         \
+     defined(sun386) || defined(MIPSEL) || defined(_MIPSEL) || defined(BIT_ZERO_ON_RIGHT) || defined(__alpha__) || \
+-    defined(__alpha)
++    defined(__alpha) || defined(__LITTLEENDIAN__) || (defined(__aarch64__) && !defined(__AARCH64EB__))
+ #define BYTE_ORDER LITTLE_ENDIAN
+ #endif
+ 
+@@ -334,6 +358,9 @@ void setproctitle(const char *fmt, ...);
+ /* Define for valkey_set_thread_title */
+ #ifdef __linux__
+ #define valkey_set_thread_title(name) pthread_setname_np(pthread_self(), name)
++#elif defined(__QNXNTO__)
++#include <pthread.h>
++#define valkey_set_thread_title(name) pthread_setname_np(pthread_self(), name)
+ #else
+ #if (defined __FreeBSD__ || defined __OpenBSD__)
+ #include <pthread_np.h>
+diff --git a/src/endianconv.h b/src/endianconv.h
+index 71a28a7..beaeab9 100644
+--- a/src/endianconv.h
++++ b/src/endianconv.h
+@@ -19,6 +19,12 @@
+  *         ret
+  */
+ 
++#ifdef __QNXNTO__
++#undef bswap16
++#undef bswap32
++#undef bswap64
++#endif
++
+ static inline uint16_t bswap16(uint16_t x) {
+     return ((x & 0xFF00U) >> 8) |
+            ((x & 0x00FFU) << 8);
+diff --git a/src/fmacros.h b/src/fmacros.h
+index 6a46090..8b1e399 100644
+--- a/src/fmacros.h
++++ b/src/fmacros.h
+@@ -50,13 +50,23 @@
+ #define _ALL_SOURCE
+ #endif
+ 
++#if defined(__QNXNTO__)
++#ifndef _QNX_SOURCE
++#define _QNX_SOURCE
++#endif
++/* QNX <sys/select.h> defaults FD_SETSIZE to 256; raise before any include */
++#ifndef FD_SETSIZE
++#define FD_SETSIZE 16384
++#endif
++#endif
++
+ #if defined(__linux__) || defined(__OpenBSD__)
+ #define _XOPEN_SOURCE 700
+ /*
+  * On NetBSD, _XOPEN_SOURCE undefines _NETBSD_SOURCE and
+  * thus hides inet_aton, etc.
+  */
+-#elif !defined(__NetBSD__)
++#elif !defined(__NetBSD__) && !defined(__QNXNTO__)
+ #define _XOPEN_SOURCE
+ #endif
+ 
+diff --git a/src/sentinel.c b/src/sentinel.c
+index e323cee..141ae49 100644
+--- a/src/sentinel.c
++++ b/src/sentinel.c
+@@ -554,7 +554,7 @@ void sentinelCheckConfigFile(void) {
+     memcpy(dir_buf, server.configfile, strlen(server.configfile) + 1);
+     const char *dir = dirname(dir_buf);
+ 
+-#if defined(_GNU_SOURCE) && !defined(__HAIKU__)
++#if defined(_GNU_SOURCE) && !defined(__HAIKU__) && !defined(__QNXNTO__)
+     int fd = mkostemp(tmp_conffile, O_CLOEXEC);
+ #else
+     int fd = mkstemp(tmp_conffile);
+diff --git a/src/server.h b/src/server.h
+index f192d69..b2107e7 100644
+--- a/src/server.h
++++ b/src/server.h
+@@ -1755,7 +1755,7 @@ typedef struct rdbSaveInfo {
+ 
+ #define RDB_SAVE_INFO_INIT {-1, 0, "0000000000000000000000000000000000000000", -1}
+ 
+-struct malloc_stats {
++struct valkey_malloc_stats {
+     size_t zmalloc_used;
+     size_t process_rss;
+     size_t allocator_allocated;
+@@ -2043,7 +2043,7 @@ struct valkeyServer {
+     long long stat_sync_partial_ok;                        /* Number of accepted PSYNC requests. */
+     long long stat_sync_partial_err;                       /* Number of unaccepted PSYNC requests. */
+     commandlog commandlog[COMMANDLOG_TYPE_NUM];            /* Logs of commands. */
+-    struct malloc_stats cron_malloc_stats;                 /* sampled in serverCron(). */
++    struct valkey_malloc_stats cron_malloc_stats;                 /* sampled in serverCron(). */
+     long long stat_net_input_bytes;                        /* Bytes read from network. */
+     long long stat_net_output_bytes;                       /* Bytes written to network. */
+     long long stat_net_repl_input_bytes;                   /* Bytes read during replication, added to stat_net_input_bytes in 'info'. */
+diff --git a/src/util.c b/src/util.c
+index b34e641..603901d 100644
+--- a/src/util.c
++++ b/src/util.c
+@@ -1317,6 +1317,9 @@ sds getAbsolutePath(char *filename) {
+ long getTimeZone(void) {
+ #if defined(__linux__) || defined(__sun)
+     return timezone;
++#elif defined(__QNXNTO__)
++    tzset();
++    return timezone;
+ #else
+     struct timezone tz;
+ 
+diff --git a/src/valkey-cli.c b/src/valkey-cli.c
+index 2abca72..c461fd0 100644
+--- a/src/valkey-cli.c
++++ b/src/valkey-cli.c
+@@ -36,6 +36,7 @@
+ 
+ #include <stdio.h>
+ #include <string.h>
++#include <strings.h>
+ #include <stdlib.h>
+ #include <signal.h>
+ #include <unistd.h>
