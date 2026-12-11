@@ -36,6 +36,12 @@ jobs:
         with:
           path: build-files
 
+      - name: Checkout Catch2
+        uses: actions/checkout@v4
+        with:
+          repository: qnx-ports/Catch2
+          path: Catch2
+
       - name: Checkout spdlog
         uses: actions/checkout@v4
         with:
@@ -46,6 +52,12 @@ jobs:
       - name: Apply the QNX patch to spdlog
         shell: bash
         run: git -C spdlog apply $GITHUB_WORKSPACE/build-files/ports/spdlog/patches/qnx.patch
+
+      - name: Build Catch2
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          QNX_PROJECT_ROOT="$(pwd)/Catch2" make -C build-files/ports/Catch2 install
 
       - name: Build spdlog
         shell: bash
