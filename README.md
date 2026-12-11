@@ -19,6 +19,24 @@ You have two options for building the ports:
 2. **Host Build:**
    You can build ports directly on your host system.
 
+## Porting Notes
+
+### x86_64 assembly: `/` starts a comment in QNX's assembler
+
+The GNU assembler in SDP (`ntox86_64-as`) treats `/` as a comment character on x86_64, unless it's given `--divide`. An expression like `32 / 4` in hand-written assembly then silently assembles as `32`: the build succeeds, but the code is wrong. This is how ONNX Runtime's MLAS kernels produced wrong MatMul/Gemm results ([#355](https://github.com/qnx-ports/build-files/issues/355), fixed in [#372](https://github.com/qnx-ports/build-files/pull/372)).
+
+```
+.equ X, 32 / 4      # X = 32 by default, X = 8 with --divide
+```
+
+If a port assembles x86_64 GNU assembly (`.S`/`.s` files, or assembler macros in headers), pass the flag:
+
+- CMake: `-DCMAKE_ASM_FLAGS="-Wa,--divide"`
+- Assembling through `qcc`/`gcc` (autotools, make): add `-Wa,--divide` to the assembler flags (e.g. `CCASFLAGS`, `ASFLAGS`)
+- Calling the assembler directly: `--divide`
+
+Code generated from C/C++ isn't affected, and neither is aarch64.
+
 ## Open-Source Dashboard
 
 All build and test results are posted to the official Open-Source Dashboard.
