@@ -1,0 +1,42 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c7708eb9..63b2fca9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -195,6 +195,12 @@ target_compile_definitions(spdlog PUBLIC SPDLOG_COMPILED_LIB)
+ target_include_directories(spdlog ${SPDLOG_INCLUDES_LEVEL} PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
+                                                                   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+ target_link_libraries(spdlog PUBLIC Threads::Threads)
++if(QNX)
++    # socket functions (used inline by the udp/tcp sinks) are in libsocket on QNX
++    target_link_libraries(spdlog PUBLIC socket)
++    # QNX hides POSIX declarations in strict -std=c++NN mode without it
++    target_compile_definitions(spdlog PUBLIC _QNX_SOURCE)
++endif()
+ spdlog_enable_warnings(spdlog)
+ 
+ set_target_properties(spdlog PROPERTIES VERSION ${SPDLOG_VERSION} SOVERSION
+@@ -223,6 +229,10 @@ target_include_directories(
+     spdlog_header_only ${SPDLOG_INCLUDES_LEVEL} INTERFACE "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
+                                                           "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+ target_link_libraries(spdlog_header_only INTERFACE Threads::Threads)
++if(QNX)
++    target_link_libraries(spdlog_header_only INTERFACE socket)
++    target_compile_definitions(spdlog_header_only INTERFACE _QNX_SOURCE)
++endif()
+ 
+ # ---------------------------------------------------------------------------------------
+ # Use fmt package if using external fmt
+diff --git a/include/spdlog/details/os-inl.h b/include/spdlog/details/os-inl.h
+index 92dfe129..7c2cba22 100644
+--- a/include/spdlog/details/os-inl.h
++++ b/include/spdlog/details/os-inl.h
+@@ -41,6 +41,9 @@
+ 
+ #include <fcntl.h>
+ #include <unistd.h>
++#if defined(__QNX__)
++#include <sys/process.h>
++#endif
+ 
+ #ifdef __linux__
+ #include <sys/syscall.h>  //Use gettid() syscall under linux to get thread id
