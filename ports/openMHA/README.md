@@ -4,7 +4,7 @@
 
 [openMHA](https://github.com/HoerTech-gGmbH/openMHA) (open Master Hearing Aid) is a development and evaluation platform for real-time hearing-aid signal processing. It provides more than 100 plugins (filter banks, dynamic compression, beamforming, feedback cancellation, noise reduction) that are put together into a processing chain at run time. It is a research platform, not a medical device.
 
-On QNX, openMHA plays and records through io-snd with its ALSA io plugin (`MHAIOalsa`), using QNX's ALSA-compatible `libasound`. QNX support is added by a `--platform=QNX` option in openMHA's `configure`. Until it is merged upstream ([HoerTech-gGmbH/openMHA](https://github.com/HoerTech-gGmbH/openMHA)), build from the `qnx-build` branch of [usv240/openMHA](https://github.com/usv240/openMHA/tree/qnx-build).
+On QNX, openMHA plays and records through io-snd with its ALSA io plugin (`MHAIOalsa`), using QNX's ALSA-compatible `libasound`. QNX support is added by a `--platform=QNX` option in openMHA's `configure`. Until it is merged upstream ([HoerTech-gGmbH/openMHA](https://github.com/HoerTech-gGmbH/openMHA)), build from commit `c2c7502` of [usv240/openMHA](https://github.com/usv240/openMHA/tree/c2c7502fb1c1930af8283ede8b4d735a447d9079), the head of its `qnx-build` branch and the code offered upstream as [HoerTech-gGmbH/openMHA#76](https://github.com/HoerTech-gGmbH/openMHA/pull/76).
 
 Tested with QNX SDP 8.0. This port builds both variants, x86_64 and aarch64le, one after the other in the same openMHA clone (`make install check`, no `CPULIST`). The x86_64 build was run on QNX 8.0 in QEMU (the `00-gain` example below, and 113 of 113 libopenmha unit tests). The aarch64le build was run on QNX 8.0 on QEMU's `virt` board (Cortex-A76), built outside this port from the same changes: its unit tests pass once one overlapadd test allows for fused multiply-add rounding ([HoerTech-gGmbH/openMHA#77](https://github.com/HoerTech-gGmbH/openMHA/pull/77)), which this branch does not have yet.
 
@@ -26,7 +26,8 @@ openMHA builds its other dependencies (FFTW 2, asio and two small libraries) fro
 mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
 git clone https://github.com/qnx-ports/build-files.git
 git clone -b 1.2.2 https://github.com/libsndfile/libsndfile.git
-git clone -b qnx-build https://github.com/usv240/openMHA.git
+git clone https://github.com/usv240/openMHA.git
+git -C openMHA checkout c2c7502fb1c1930af8283ede8b4d735a447d9079
 
 # source qnxsdp-env.sh
 source ~/qnx800/qnxsdp-env.sh

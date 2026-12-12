@@ -48,7 +48,10 @@ jobs:
         with:
           repository: usv240/openMHA
           path: openMHA
-          ref: qnx-build
+          # Pinned: the head of the qnx-build branch, offered upstream as
+          # HoerTech-gGmbH/openMHA#76. Switch to an upstream release tag once
+          # QNX support is merged there.
+          ref: c2c7502fb1c1930af8283ede8b4d735a447d9079
 
       - name: Build openMHA
         shell: bash
