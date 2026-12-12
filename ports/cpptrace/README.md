@@ -31,7 +31,7 @@ source ~/qnx800/qnxsdp-env.sh
 git clone https://github.com/jeremy-rifkin/cpptrace.git
 git -C cpptrace checkout 91b6b78e408a8b1c0b7146c9034a03156c082da2
 
-# Build and install cpptrace (common.mk applies patches/0001-portwright-qnx80.patch automatically)
+# Build and install cpptrace (common.mk applies patches/0001-qnx-support.patch automatically)
 QNX_PROJECT_ROOT="$(pwd)/cpptrace" make -C build-files/ports/cpptrace install JLEVEL=4
 ```
 
@@ -56,13 +56,17 @@ QNX_PROJECT_ROOT="$(pwd)/cpptrace" make -C build-files/ports/cpptrace all BUILD_
 
 # What the QNX 8.0 Patch Changes
 
-`patches/0001-portwright-qnx80.patch` (9 files, `+104/-5` lines, generated with zero manual edits by `portwright`):
+`patches/0001-qnx-support.patch` (8 files, `+72/-3` lines) is a backport of the QNX support from upstream [cpptrace#340](https://github.com/jeremy-rifkin/cpptrace/pull/340) to the pinned upstream commit `91b6b78e408a8b1c0b7146c9034a03156c082da2`, plus the `#if` guard around the `<link.h>` include that upstream `dev` already carries:
 
 1. `src/platform/platform.hpp`: enables the ELF + POSIX `IS_LINUX` path when `defined(__QNX__)`.
 2. `cmake/has_unwind.cpp` and `src/unwind/unwind_with_unwind.cpp`: defines `_GNU_SOURCE` under `defined(__QNX__)` so QNX SDP 8.0 `<unwind.h>` exposes `_Unwind_Backtrace`.
-3. `src/binary/elf.cpp`, `cmake/has_dladdr1.cpp`, `src/binary/object.cpp`, `src/binary/safe_dl.cpp`: switches `<elf.h>` to `<sys/elf.h>` and `<link.h>` to `<sys/link.h>` under `defined(__QNX__)`.
-4. `src/binary/object.cpp`, `src/binary/safe_dl.cpp`, `src/platform/program_name.hpp`: reads `/proc/self/exefile` instead of `readlink("/proc/self/exe", ...)` on QNX.
-5. `src/platform/memory_mapping.cpp`: parses QNX `/proc/self/pmap` CSV instead of `/proc/self/maps`.
+3. `src/binary/elf.cpp`: switches `<elf.h>` to `<sys/elf.h>` under `defined(__QNX__)`.
+4. `src/platform/program_name.hpp`: reads `/proc/self/exefile` instead of `readlink("/proc/self/exe", ...)` on QNX.
+5. `src/platform/memory_mapping.cpp`: parses the QNX `/proc/self/pmap` CSV instead of `/proc/self/maps`.
+6. `src/binary/object.cpp`: guards the `<link.h>` include with `CPPTRACE_HAS_DL_FIND_OBJECT || CPPTRACE_HAS_DLADDR1` (already the case on upstream `dev`), so on QNX, where both probes are off, the dladdr1 code path stays disabled.
+7. `README.md`: adds QNX to the upstream platform support table (as in #340).
+
+Once cpptrace#340 is merged and released, this port can pin the release and drop the patch.
 
 # How to Run Tests on QNX 8.0 (QEMU / Target)
 
@@ -87,13 +91,13 @@ cd /tmp
 ./demo
 ```
 
-Verified result on QNX SDP 8.0.0 (build 141) `x86_64` QEMU (`logs/auto-cpptrace/qemu-tests3.log`):
+Verified result on QNX SDP 8.0.0 (build 141) `x86_64` QEMU (`logs/auto-cpptrace/qemu-tests3.log`, recorded for the initial revision of this port's patch):
 
 ```text
 [==========] 155 tests from 24 test suites ran.
 [  PASSED  ] 155 tests.
 ```
 
-(Cross-build for `aarch64le` also verified cleanly across 177 Ninja targets with `error_lines=0`; physical `aarch64le` board runtime tests were not run.)
+(Cross-build for `aarch64le` also verified cleanly across 177 Ninja targets with `error_lines=0` at the same revision, `logs/pr366-verify/make-install.log`; physical `aarch64le` board runtime tests were not run.)
 
 Note: All test counts reflect `cpptrace`'s own upstream unit test suite running on QNX 8.0 and do not measure QNX software performance or functionality.

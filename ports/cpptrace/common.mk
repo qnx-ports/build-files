@@ -11,7 +11,7 @@ endef
 NAME=cpptrace
 
 QNX_PROJECT_ROOT ?= $(PRODUCT_ROOT)/../../$(NAME)
-QNX_PATCH_FILE ?= $(PROJECT_ROOT)/patches/0001-portwright-qnx80.patch
+QNX_PATCH_FILE ?= $(PROJECT_ROOT)/patches/0001-qnx-support.patch
 
 INSTALL_ROOT ?= $(INSTALL_ROOT_$(OS))
 PREFIX ?= /usr/local
@@ -56,7 +56,7 @@ CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE="$(PROJECT_ROOT)/qnx.nto.toolchain.cmake" \
 MAKE_ARGS ?= -j $(firstword $(JLEVEL) 1)
 
 cpptrace_patch:
-	@if [ -f "$(QNX_PATCH_FILE)" ] && ! grep -q "portwright_readlink_self_exe" "$(QNX_PROJECT_ROOT)/src/binary/object.cpp"; then \
+	@if [ -f "$(QNX_PATCH_FILE)" ] && ! git -C "$(QNX_PROJECT_ROOT)" apply --check -R "$(QNX_PATCH_FILE)" >/dev/null 2>&1; then \
 		git -C "$(QNX_PROJECT_ROOT)" apply --whitespace=nowarn "$(QNX_PATCH_FILE)"; \
 	fi
 
