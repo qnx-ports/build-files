@@ -1,0 +1,56 @@
+name: openplc-runtime
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/openplc-runtime.yml"
+      - "ports/openplc-runtime/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/openplc-runtime.yml"
+      - "ports/openplc-runtime/**"
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        qnx_env: ["800"]
+    name: Build for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'openplc-runtime')))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Checkout openplc-runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Autonomy-Logic/openplc-runtime
+          path: openplc-runtime
+          ref: 4bae93003c001e04c1116d1149bdfac87add184a
+
+      - name: Apply patches
+        shell: bash
+        run: |
+          cd openplc-runtime
+          git apply ../build-files/ports/openplc-runtime/patches/*.patch
+
+      - name: Build openplc-runtime
+        shell: bash
+        run: |
+          source ~/qnx/${{ matrix.qnx_env }}/qnxsdp-env.sh
+          make -C build-files/ports/openplc-runtime install
