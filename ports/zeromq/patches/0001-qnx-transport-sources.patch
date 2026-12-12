@@ -1,0 +1,1939 @@
+diff --git a/src/qnx_address.cpp b/src/qnx_address.cpp
+new file mode 100644
+index 0000000..bec963e
+--- /dev/null
++++ b/src/qnx_address.cpp
+@@ -0,0 +1,56 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#include "precompiled.hpp"
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include "qnx_address.hpp"
++#include "err.hpp"
++
++#include <ctype.h>
++#include <string.h>
++
++zmq::qnx_address_t::qnx_address_t ()
++{
++}
++
++zmq::qnx_address_t::~qnx_address_t ()
++{
++}
++
++int zmq::qnx_address_t::resolve (const char *name_)
++{
++    const size_t len = name_ ? strlen (name_) : 0;
++    if (len == 0 || len > 255) {
++        errno = EINVAL;
++        return -1;
++    }
++    for (size_t i = 0; i < len; ++i) {
++        const unsigned char c = static_cast<unsigned char> (name_[i]);
++        if (c == '/' || isspace (c)) {
++            errno = EINVAL;
++            return -1;
++        }
++    }
++
++    _name = name_;
++    _endpoint = std::string ("qnx://") + _name;
++    return 0;
++}
++
++int zmq::qnx_address_t::to_string (std::string &addr_) const
++{
++    if (_endpoint.empty ()) {
++        addr_.clear ();
++        return -1;
++    }
++    addr_ = _endpoint;
++    return 0;
++}
++
++const std::string &zmq::qnx_address_t::name () const
++{
++    return _name;
++}
++
++#endif
+diff --git a/src/qnx_address.hpp b/src/qnx_address.hpp
+new file mode 100644
+index 0000000..264386d
+--- /dev/null
++++ b/src/qnx_address.hpp
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#ifndef __ZMQ_QNX_ADDRESS_HPP_INCLUDED__
++#define __ZMQ_QNX_ADDRESS_HPP_INCLUDED__
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include <string>
++
++#include "macros.hpp"
++
++namespace zmq
++{
++class qnx_address_t
++{
++  public:
++    qnx_address_t ();
++    ~qnx_address_t ();
++
++    //  Resolve a qnx:// endpoint name. The name is registered in the
++    //  local QNX name namespace (visible as /dev/name/local/<name>),
++    //  so it must be a single namespace component: non-empty, at most
++    //  255 characters, and free of '/' and whitespace.
++    int resolve (const char *name_);
++
++    //  The opposite to resolve()
++    int to_string (std::string &addr_) const;
++
++    //  The bare endpoint name, as passed to name_attach/name_open.
++    const std::string &name () const;
++
++  private:
++    std::string _name;
++    std::string _endpoint;
++
++    ZMQ_NON_COPYABLE_NOR_MOVABLE (qnx_address_t)
++};
++}
++
++#endif
++
++#endif
+diff --git a/src/qnx_connecter.cpp b/src/qnx_connecter.cpp
+new file mode 100644
+index 0000000..4b5da77
+--- /dev/null
++++ b/src/qnx_connecter.cpp
+@@ -0,0 +1,214 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#include "precompiled.hpp"
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include "qnx_connecter.hpp"
++#include "qnx_address.hpp"
++#include "qnx_engine.hpp"
++#include "qnx_transport.hpp"
++#include "session_base.hpp"
++#include "socket_base.hpp"
++#include "address.hpp"
++#include "random.hpp"
++#include "err.hpp"
++
++#include <string.h>
++#include <limits>
++#include <unistd.h>
++#include <sys/dispatch.h>
++#include <sys/neutrino.h>
++
++zmq::qnx_connecter_t::qnx_connecter_t (io_thread_t *io_thread_,
++                                       session_base_t *session_,
++                                       const options_t &options_,
++                                       address_t *addr_,
++                                       bool delayed_start_) :
++    own_t (io_thread_, options_),
++    io_object_t (io_thread_),
++    _addr (addr_),
++    _session (session_),
++    _socket (session_->get_socket ()),
++    _delayed_start (delayed_start_),
++    _reconnect_timer_started (false),
++    _current_reconnect_ivl (-1)
++{
++    zmq_assert (_addr);
++    _addr->to_string (_endpoint);
++}
++
++zmq::qnx_connecter_t::~qnx_connecter_t ()
++{
++    zmq_assert (!_reconnect_timer_started);
++}
++
++void zmq::qnx_connecter_t::process_plug ()
++{
++    if (_delayed_start) {
++        add_reconnect_timer ();
++    } else {
++        start_connecting ();
++    }
++}
++
++void zmq::qnx_connecter_t::process_term (int linger_)
++{
++    if (_reconnect_timer_started) {
++        cancel_timer (reconnect_timer_id);
++        _reconnect_timer_started = false;
++    }
++    own_t::process_term (linger_);
++}
++
++void zmq::qnx_connecter_t::timer_event (int id_)
++{
++    zmq_assert (id_ == reconnect_timer_id);
++    _reconnect_timer_started = false;
++    start_connecting ();
++}
++
++void zmq::qnx_connecter_t::add_reconnect_timer ()
++{
++    if (options.reconnect_ivl > 0) {
++        const int interval = get_new_reconnect_ivl ();
++        add_timer (interval, reconnect_timer_id);
++        _socket->event_connect_retried (
++          make_unconnected_connect_endpoint_pair (_endpoint), interval);
++        _reconnect_timer_started = true;
++    }
++}
++
++int zmq::qnx_connecter_t::get_new_reconnect_ivl ()
++{
++    //  Same backoff policy as stream_connecter_base_t.
++    if (options.reconnect_ivl_max > 0) {
++        int candidate_interval = 0;
++        if (_current_reconnect_ivl == -1) {
++            candidate_interval = options.reconnect_ivl;
++        } else if (_current_reconnect_ivl
++                   > std::numeric_limits<int>::max () / 2) {
++            candidate_interval = std::numeric_limits<int>::max ();
++        } else {
++            candidate_interval = _current_reconnect_ivl * 2;
++        }
++
++        if (candidate_interval > options.reconnect_ivl_max) {
++            _current_reconnect_ivl = options.reconnect_ivl_max;
++        } else {
++            _current_reconnect_ivl = candidate_interval;
++        }
++        return _current_reconnect_ivl;
++    }
++
++    if (_current_reconnect_ivl == -1) {
++        _current_reconnect_ivl = options.reconnect_ivl;
++    }
++    const int random_jitter = generate_random () % options.reconnect_ivl;
++    const int interval =
++      _current_reconnect_ivl < std::numeric_limits<int>::max () - random_jitter
++        ? _current_reconnect_ivl + random_jitter
++        : std::numeric_limits<int>::max ();
++    return interval;
++}
++
++void zmq::qnx_connecter_t::retry_or_fail ()
++{
++    if (options.reconnect_ivl >= 0) {
++        add_reconnect_timer ();
++    } else {
++        send_conn_failed (_session);
++        terminate ();
++    }
++}
++
++void zmq::qnx_connecter_t::start_connecting ()
++{
++    const std::string &name = _addr->resolved.qnx_addr->name ();
++
++    const int hello_coid = name_open (name.c_str (), 0);
++    if (hello_coid == -1) {
++        //  The server is not (yet) registered in the namespace; the
++        //  expected QNX service behavior is to keep retrying until
++        //  the name appears.
++        retry_or_fail ();
++        return;
++    }
++
++    const int chid = ChannelCreate (_NTO_CHF_DISCONNECT);
++    if (chid == -1) {
++        name_close (hello_coid);
++        retry_or_fail ();
++        return;
++    }
++
++    qnx_hello_t hello;
++    memset (&hello, 0, sizeof (hello));
++    hello.header.type = qnx_msg_hello;
++    hello.header.flags = 0;
++    hello.header.length =
++      static_cast<uint32_t> (sizeof (hello) - sizeof (hello.header));
++    hello.version = qnx_wire_version;
++    hello.socket_type = static_cast<uint32_t> (options.type);
++    hello.reply_pid = getpid ();
++    hello.reply_chid = chid;
++    hello.routing_id_size = static_cast<uint32_t> (options.routing_id_size);
++    if (options.routing_id_size > 0) {
++        memcpy (hello.routing_id, options.routing_id,
++                options.routing_id_size);
++    }
++
++    qnx_ready_t ready;
++    memset (&ready, 0, sizeof (ready));
++    const int rc = MsgSend (hello_coid, &hello, sizeof (hello), &ready,
++                            sizeof (ready));
++    name_close (hello_coid);
++    if (rc == -1) {
++        //  The server died between name_open and the handshake.
++        ChannelDestroy (chid);
++        retry_or_fail ();
++        return;
++    }
++
++    if (ready.header.type != qnx_msg_ready
++        || ready.header.length != sizeof (ready) - sizeof (ready.header)
++        || ready.version != qnx_wire_version
++        || ready.routing_id_size > qnx_max_routing_id_size
++        || !qnx_check_socket_type (options.type,
++                                   static_cast<int> (ready.socket_type))) {
++        //  A peer that answers but cannot speak our protocol (or
++        //  whose socket type cannot pair with ours) will not become
++        //  compatible by retrying.
++        ChannelDestroy (chid);
++        send_conn_failed (_session);
++        terminate ();
++        return;
++    }
++
++    const int peer_coid = ConnectAttach (0, ready.pid, ready.chid, 0, 0);
++    if (peer_coid == -1) {
++        ChannelDestroy (chid);
++        retry_or_fail ();
++        return;
++    }
++
++    const endpoint_uri_pair_t endpoint_pair (_endpoint, _endpoint,
++                                             endpoint_type_connect);
++    const std::string peer_routing_id (ready.routing_id,
++                                       ready.routing_id_size);
++
++    qnx_engine_t *engine = new (std::nothrow)
++      qnx_engine_t (options, chid, peer_coid, peer_routing_id,
++                    endpoint_pair);
++    alloc_assert (engine);
++
++    //  Attach the engine to the corresponding session object.
++    send_attach (_session, engine);
++
++    //  Shut the connecter down.
++    terminate ();
++
++    _socket->event_connected (endpoint_pair, chid);
++}
++
++#endif
+diff --git a/src/qnx_connecter.hpp b/src/qnx_connecter.hpp
+new file mode 100644
+index 0000000..6a62924
+--- /dev/null
++++ b/src/qnx_connecter.hpp
+@@ -0,0 +1,69 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#ifndef __ZMQ_QNX_CONNECTER_HPP_INCLUDED__
++#define __ZMQ_QNX_CONNECTER_HPP_INCLUDED__
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include <string>
++
++#include "own.hpp"
++#include "io_object.hpp"
++#include "options.hpp"
++
++namespace zmq
++{
++class io_thread_t;
++class session_base_t;
++class socket_base_t;
++struct address_t;
++
++//  Connecter for the qnx:// transport, modeled on
++//  stream_connecter_base_t but without an fd: connection
++//  establishment is a name_open plus one synchronous HELLO/READY
++//  message exchange, retried on the standard reconnect interval
++//  until the server's name appears in the namespace.
++class qnx_connecter_t ZMQ_FINAL : public own_t, public io_object_t
++{
++  public:
++    qnx_connecter_t (zmq::io_thread_t *io_thread_,
++                     zmq::session_base_t *session_,
++                     const options_t &options_,
++                     address_t *addr_,
++                     bool delayed_start_);
++    ~qnx_connecter_t ();
++
++  protected:
++    //  own_t handlers.
++    void process_plug ();
++    void process_term (int linger_);
++
++    //  i_poll_events handler.
++    void timer_event (int id_);
++
++  private:
++    void start_connecting ();
++    void add_reconnect_timer ();
++    int get_new_reconnect_ivl ();
++    void retry_or_fail ();
++
++    address_t *_addr;
++    session_base_t *_session;
++    socket_base_t *_socket;
++    std::string _endpoint;
++    const bool _delayed_start;
++    bool _reconnect_timer_started;
++    int _current_reconnect_ivl;
++
++    enum
++    {
++        reconnect_timer_id = 1
++    };
++
++    ZMQ_NON_COPYABLE_NOR_MOVABLE (qnx_connecter_t)
++};
++}
++
++#endif
++
++#endif
+diff --git a/src/qnx_engine.cpp b/src/qnx_engine.cpp
+new file mode 100644
+index 0000000..5f25ccf
+--- /dev/null
++++ b/src/qnx_engine.cpp
+@@ -0,0 +1,789 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#include "precompiled.hpp"
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include "qnx_engine.hpp"
++#include "qnx_transport.hpp"
++#include "session_base.hpp"
++#include "socket_base.hpp"
++#include "err.hpp"
++
++#include <string.h>
++#include <pthread.h>
++#include <sys/neutrino.h>
++
++zmq::qnx_engine_t::qnx_engine_t (const options_t &options_,
++                                 int chid_,
++                                 int peer_coid_,
++                                 const std::string &peer_routing_id_,
++                                 const endpoint_uri_pair_t &endpoint_) :
++    _endpoint (endpoint_),
++    _options (options_),
++    _plugged (false),
++    _session (NULL),
++    _handle (static_cast<handle_t> (NULL)),
++    _chid (chid_),
++    _peer_coid (peer_coid_),
++    _peer_routing_id (peer_routing_id_),
++    _reader_started (false),
++    _sender_started (false),
++    _signaled (false),
++    _peer_dead (false),
++    _terminating (false),
++    _sender_done (false),
++    _send_stalled (false),
++    _output_resumed (false),
++    _stop_sender (false),
++    _has_pending (false),
++    _input_incomplete (false),
++    _input_dropping (false)
++{
++}
++
++zmq::qnx_engine_t::~qnx_engine_t ()
++{
++    zmq_assert (!_plugged);
++    if (_peer_coid != -1) {
++        ConnectDetach (_peer_coid);
++    }
++    if (_chid != -1) {
++        ChannelDestroy (_chid);
++    }
++}
++
++void zmq::qnx_engine_t::plug (io_thread_t *io_thread_,
++                              session_base_t *session_)
++{
++    zmq_assert (!_plugged);
++    _plugged = true;
++
++    zmq_assert (!_session);
++    zmq_assert (session_);
++    _session = session_;
++
++    io_object_t::plug (io_thread_);
++    _handle = add_fd (_signaler.get_fd ());
++
++    //  The handshake completed before this engine was created, so the
++    //  session-visible parts of it happen here, mirroring
++    //  stream_engine_base_t::mechanism_ready: present the peer's
++    //  routing id to the pipe, and the connect notification if the
++    //  socket asked for one.
++    if (_options.recv_routing_id) {
++        msg_t routing_id;
++        int rc = routing_id.init_size (_peer_routing_id.size ());
++        errno_assert (rc == 0);
++        if (!_peer_routing_id.empty ()) {
++            memcpy (routing_id.data (), _peer_routing_id.data (),
++                    _peer_routing_id.size ());
++        }
++        routing_id.set_flags (msg_t::routing_id);
++        rc = _session->push_msg (&routing_id);
++        if (rc == 0) {
++            _session->flush ();
++        } else {
++            //  As in mechanism_ready: an EAGAIN here means the pipe
++            //  is being shut down; bail out of the routing-id set.
++            const int rc2 = routing_id.close ();
++            errno_assert (rc2 == 0);
++            errno_assert (errno == EAGAIN);
++            return;
++        }
++    }
++
++    if (_options.router_notify & ZMQ_NOTIFY_CONNECT) {
++        msg_t connect_notification;
++        connect_notification.init ();
++        const int rc = _session->push_msg (&connect_notification);
++        if (rc == 0) {
++            _session->flush ();
++        } else {
++            const int rc2 = connect_notification.close ();
++            errno_assert (rc2 == 0);
++            errno_assert (errno == EAGAIN);
++            return;
++        }
++    }
++
++    set_pollin (_handle);
++
++    //  The sender thread runs before the first pull so that frames
++    //  restart_output() queues are drained from the start.
++    _sender_thread.start (&qnx_engine_t::sender_thread_entry, this,
++                          "qnx-sender");
++    _sender_started = true;
++
++    //  Arm the session pipe: the first pull marks the pipe's reader
++    //  inactive when it finds nothing, which is what makes later
++    //  socket writes generate activate_read notifications (and thus
++    //  restart_output calls). udp_engine_t::plug does the same.
++    restart_output ();
++
++    _reader_thread.start (&qnx_engine_t::reader_thread_entry, this,
++                          "qnx-engine");
++    _reader_started = true;
++}
++
++void zmq::qnx_engine_t::terminate ()
++{
++    zmq_assert (_plugged);
++    _plugged = false;
++
++    rm_fd (_handle);
++    _handle = static_cast<handle_t> (NULL);
++
++    io_object_t::unplug ();
++
++    //  Frames already pulled from the session pipe are this
++    //  engine's responsibility: the session's linger accounting
++    //  considers a message sent once the engine has pulled it, so
++    //  teardown must not overtake the sender thread. Wait until
++    //  the send queue and the pending slot have drained, or until
++    //  the sender thread is gone (a dead peer makes its sends
++    //  fail and ends it). Without this drain, closing a stream
++    //  sender silently drops the tail of its send queue - the
++    //  wave-1 engine could not lose frames this way because its
++    //  sends were synchronous with the pull.
++    if (_sender_started) {
++        while (true) {
++            if (_has_pending && try_enqueue_send (_pending_frame)) {
++                _has_pending = false;
++            }
++            scoped_lock_t lock (_send_sync);
++            if ((_send_queue.empty () && !_has_pending)
++                || _sender_done) {
++                break;
++            }
++            _send_drained_cv.wait (&_send_sync, 50);
++        }
++    }
++
++    stop_reader ();
++    stop_sender ();
++
++    if (_peer_coid != -1) {
++        ConnectDetach (_peer_coid);
++        _peer_coid = -1;
++    }
++    if (_chid != -1) {
++        //  stop_reader already destroyed the channel to wake the
++        //  reader thread; this is the no-reader fallback.
++        ChannelDestroy (_chid);
++        _chid = -1;
++    }
++
++    delete this;
++}
++
++void zmq::qnx_engine_t::stop_reader ()
++{
++    {
++        scoped_lock_t lock (_queue_sync);
++        _terminating = true;
++        _queue_space_cv.broadcast ();
++    }
++    if (_reader_started) {
++        //  Destroying the channel aborts the reader's MsgReceive.
++        //  The reader may also be holding an rcvid while waiting for
++        //  queue space; the _terminating flag plus the condition
++        //  variable broadcast above cover that path.
++        if (_chid != -1) {
++            ChannelDestroy (_chid);
++            _chid = -1;
++        }
++        _reader_thread.stop ();
++        _reader_started = false;
++    }
++}
++
++void zmq::qnx_engine_t::stop_sender ()
++{
++    {
++        scoped_lock_t lock (_send_sync);
++        _stop_sender = true;
++        _send_cv.broadcast ();
++    }
++    if (_sender_started) {
++        //  A sender blocked in MsgSendv rendezvous is released by
++        //  detaching the coid it sends on: the pending send fails
++        //  with EBADF and the thread sees _stop_sender and exits
++        //  (probe: probe/probe_send_unblock.c case 1, measured in
++        //  logs/probe_send_unblock-2026-12-11.log).
++        if (_peer_coid != -1) {
++            ConnectDetach (_peer_coid);
++            _peer_coid = -1;
++        }
++        _sender_thread.stop ();
++        _sender_started = false;
++    }
++}
++
++bool zmq::qnx_engine_t::is_terminating ()
++{
++    scoped_lock_t lock (_queue_sync);
++    return _terminating;
++}
++
++bool zmq::qnx_engine_t::sender_stopping ()
++{
++    scoped_lock_t lock (_send_sync);
++    return _stop_sender;
++}
++
++void zmq::qnx_engine_t::set_peer_dead ()
++{
++    {
++        scoped_lock_t lock (_queue_sync);
++        _peer_dead = true;
++    }
++    poke ();
++}
++
++void zmq::qnx_engine_t::poke ()
++{
++    bool send = false;
++    {
++        scoped_lock_t lock (_queue_sync);
++        if (!_signaled) {
++            _signaled = true;
++            send = true;
++        }
++    }
++    if (send) {
++        _signaler.send ();
++    }
++}
++
++bool zmq::qnx_engine_t::enqueue_frame_noreply (const frame_t &frame_)
++{
++    scoped_lock_t lock (_queue_sync);
++    while (_queue.size () >= queue_capacity && !_terminating) {
++        _queue_space_cv.wait (&_queue_sync, 100);
++    }
++    if (_terminating) {
++        return false;
++    }
++    _queue.push_back (frame_);
++    return true;
++}
++
++bool zmq::qnx_engine_t::enqueue_frame (const frame_t &frame_, int rcvid_)
++{
++    const bool ok = enqueue_frame_noreply (frame_);
++    if (!ok) {
++        //  Engine is going away; release the blocked sender with an
++        //  error instead of leaving it in rendezvous forever.
++        MsgError (rcvid_, EPIPE);
++    }
++    return ok;
++}
++
++bool zmq::qnx_engine_t::read_payload (const qnx_rx_t &rx_,
++                                      std::string &out_)
++{
++    out_.assign (rx_.stage, rx_.staged);
++    if (rx_.header.length > rx_.staged) {
++        const size_t rest = rx_.header.length - rx_.staged;
++        out_.resize (rx_.header.length);
++        const ssize_t nread =
++          MsgRead (rx_.rcvid, &out_[rx_.staged], rest,
++                   static_cast<int> (qnx_stage_size));
++        if (nread < 0 || static_cast<size_t> (nread) != rest) {
++            return false;
++        }
++    } else if (rx_.header.length < rx_.staged) {
++        out_.resize (rx_.header.length);
++    }
++    return true;
++}
++
++void zmq::qnx_engine_t::reader_thread_entry (void *arg_)
++{
++    static_cast<qnx_engine_t *> (arg_)->reader_loop ();
++}
++
++void zmq::qnx_engine_t::reader_loop ()
++{
++    //  ZMQ_QNX_PRIORITY: pin the reader thread above (or below) the
++    //  process default. Best effort, as documented for the option.
++    if (_options.qnx_priority > 0) {
++        pthread_setschedprio (pthread_self (), _options.qnx_priority);
++    }
++
++    while (true) {
++        qnx_rx_t rx;
++        const int rc = qnx_recv_header (_chid, &rx);
++        if (rc == -1) {
++            if (is_terminating ()) {
++                break;
++            }
++            //  The channel itself broke; indistinguishable from a
++            //  dead peer from here.
++            set_peer_dead ();
++            break;
++        }
++        if (rx.rcvid == 0) {
++            if (rx.pulse.code == _PULSE_CODE_DISCONNECT) {
++                //  The peer process detached its coid to our
++                //  channel: it exited, crashed or was killed. This
++                //  is the transport's death detection - no
++                //  heartbeats, no timeouts.
++                set_peer_dead ();
++                break;
++            }
++            continue;
++        }
++
++        if (rx.msglen < sizeof (qnx_wire_header_t)
++            || rx.header.length != rx.msglen - sizeof (qnx_wire_header_t)) {
++            MsgError (rx.rcvid, EPROTO);
++            continue;
++        }
++
++        if (rx.header.type == qnx_msg_data) {
++            frame_t frame;
++            frame.more = (rx.header.flags & qnx_flag_more) != 0;
++            if (!read_payload (rx, frame.data)) {
++                MsgError (rx.rcvid, EIO);
++                continue;
++            }
++            if (!enqueue_frame (frame, rx.rcvid)) {
++                break;
++            }
++            MsgReply (rx.rcvid, 0, NULL, 0);
++            poke ();
++            continue;
++        }
++
++        if (rx.header.type == qnx_msg_batch) {
++            std::string payload;
++            if (!read_payload (rx, payload)) {
++                MsgError (rx.rcvid, EIO);
++                continue;
++            }
++            //  Parse the container: uint32 count, then per frame a
++            //  uint32 flags word, a uint32 length and the payload.
++            //  Any inconsistency rejects the whole batch; the frames
++            //  are enqueued individually, in order, so the frame
++            //  stream the session sees is identical to the DATA
++            //  form's.
++            const char *p = payload.data ();
++            const char *const end = p + payload.size ();
++            uint32_t count = 0;
++            bool malformed = payload.size () < sizeof (uint32_t);
++            if (!malformed) {
++                memcpy (&count, p, sizeof (count));
++                p += sizeof (count);
++                malformed = count < 2 || count > qnx_batch_max_frames;
++            }
++            std::deque<frame_t> frames;
++            for (uint32_t i = 0; !malformed && i < count; ++i) {
++                uint32_t flags = 0;
++                uint32_t length = 0;
++                if (static_cast<size_t> (end - p)
++                    < 2 * sizeof (uint32_t)) {
++                    malformed = true;
++                    break;
++                }
++                memcpy (&flags, p, sizeof (flags));
++                memcpy (&length, p + sizeof (flags), sizeof (length));
++                p += 2 * sizeof (uint32_t);
++                if (static_cast<size_t> (end - p) < length) {
++                    malformed = true;
++                    break;
++                }
++                frame_t frame;
++                frame.more = (flags & qnx_flag_more) != 0;
++                frame.data.assign (p, length);
++                p += length;
++                frames.push_back (frame);
++            }
++            if (!malformed && p != end) {
++                malformed = true;
++            }
++            if (malformed) {
++                MsgError (rx.rcvid, EPROTO);
++                continue;
++            }
++            bool enqueued = true;
++            for (std::deque<frame_t>::const_iterator it = frames.begin ();
++                 it != frames.end (); ++it) {
++                if (!enqueue_frame_noreply (*it)) {
++                    enqueued = false;
++                    break;
++                }
++            }
++            if (!enqueued) {
++                //  Engine is going away; release the blocked
++                //  sender with an error, as in the DATA path.
++                MsgError (rx.rcvid, EPIPE);
++                break;
++            }
++            MsgReply (rx.rcvid, 0, NULL, 0);
++            poke ();
++            continue;
++        }
++
++        MsgError (rx.rcvid, EPROTO);
++    }
++}
++
++bool zmq::qnx_engine_t::try_enqueue_send (const frame_t &frame_)
++{
++    scoped_lock_t lock (_send_sync);
++    if (_send_queue.size () >= send_queue_capacity) {
++        _send_stalled = true;
++        return false;
++    }
++    _send_stalled = false;
++    const bool was_empty = _send_queue.empty ();
++    _send_queue.push_back (frame_);
++    if (was_empty) {
++        _send_cv.broadcast ();
++    }
++    return true;
++}
++
++void zmq::qnx_engine_t::sender_thread_entry (void *arg_)
++{
++    static_cast<qnx_engine_t *> (arg_)->sender_loop ();
++}
++
++void zmq::qnx_engine_t::sender_loop ()
++{
++    //  ZMQ_QNX_PRIORITY applies to both engine threads: the sender
++    //  is the thread that lends its priority to the peer's reader
++    //  across the rendezvous. Best effort, as for the reader.
++    if (_options.qnx_priority > 0) {
++        pthread_setschedprio (pthread_self (), _options.qnx_priority);
++    }
++
++    while (true) {
++        std::deque<frame_t> batch;
++        bool poke_io = false;
++        {
++            scoped_lock_t lock (_send_sync);
++            while (_send_queue.empty () && !_stop_sender) {
++                _send_cv.wait (&_send_sync, 100);
++            }
++            if (_stop_sender) {
++                break;
++            }
++            //  Gather whatever is already queued, up to the batch
++            //  limits; never wait for more. A busy stream therefore
++            //  amortizes one rendezvous over many frames, while a
++            //  request/reply exchange still finds a queue of one
++            //  and goes out immediately, in the wave-1 DATA form.
++            size_t payload = 0;
++            while (!_send_queue.empty ()
++                   && batch.size () < qnx_batch_max_frames) {
++                const frame_t &front = _send_queue.front ();
++                if (!batch.empty ()
++                    && payload + front.data.size ()
++                         > qnx_batch_max_payload) {
++                    break;
++                }
++                payload += front.data.size ();
++                batch.push_back (front);
++                _send_queue.pop_front ();
++            }
++            if (_send_stalled
++                && _send_queue.size () < send_queue_capacity) {
++                _output_resumed = true;
++                poke_io = true;
++            }
++            //  Wake a terminate() that is draining the queue.
++            _send_drained_cv.broadcast ();
++        }
++        if (poke_io) {
++            poke ();
++        }
++
++        int rc = 0;
++        if (batch.size () == 1) {
++            const frame_t &frame = batch.front ();
++            rc = send_frame (frame.data.data (), frame.data.size (),
++                             frame.more);
++        } else if (!batch.empty ()) {
++            rc = send_batch (batch);
++        }
++        if (rc != 0) {
++            //  A failed rendezvous means the peer is gone or the
++            //  connection was detached under us by stop_sender();
++            //  only the former is an error worth reporting, through
++            //  the same path the disconnect pulse uses.
++            if (sender_stopping () || is_terminating ()) {
++                break;
++            }
++            set_peer_dead ();
++            break;
++        }
++    }
++
++    {
++        scoped_lock_t lock (_send_sync);
++        _sender_done = true;
++        _send_drained_cv.broadcast ();
++    }
++}
++
++int zmq::qnx_engine_t::send_frame (const void *data_,
++                                   size_t size_,
++                                   bool more_)
++{
++    qnx_wire_header_t header;
++    header.type = qnx_msg_data;
++    header.flags = more_ ? qnx_flag_more : 0;
++    header.length = static_cast<uint32_t> (size_);
++
++    iov_t siov[2];
++    SETIOV (&siov[0], &header, sizeof (header));
++    SETIOV (&siov[1], const_cast<void *> (data_), size_);
++    iov_t riov;
++    char reply_sink;
++    SETIOV (&riov, &reply_sink, 0);
++
++    //  Blocks in rendezvous until the peer's reader thread has the
++    //  frame; a dead peer fails the send (ESRCH) instead of leaving
++    //  a half-open connection behind.
++    return MsgSendv (_peer_coid, siov, 2, &riov, 1);
++}
++
++int zmq::qnx_engine_t::send_batch (const std::deque<frame_t> &batch_)
++{
++    //  Wave 3: the batch container goes out as a scatter/gather
++    //  list instead of a marshalled copy. The wire bytes are
++    //  identical to wave 2 - header, uint32 count, then per frame
++    //  a flags word, a length word and the payload - but the
++    //  payloads are sent in place from the queued frames, so the
++    //  send side performs no allocation and no memcpy for them.
++    //  The count/flags/length words live in a stack array for the
++    //  duration of the rendezvous. (Measured against wave 2 under
++    //  the §6 harness; see RESULTS.md.)
++    const uint32_t count = static_cast<uint32_t> (batch_.size ());
++    uint32_t meta[1 + 2 * qnx_batch_max_frames];
++    meta[0] = count;
++
++    size_t total = sizeof (uint32_t);
++    for (std::deque<frame_t>::const_iterator it = batch_.begin ();
++         it != batch_.end (); ++it) {
++        total += 2 * sizeof (uint32_t) + it->data.size ();
++    }
++
++    qnx_wire_header_t header;
++    header.type = qnx_msg_batch;
++    header.flags = 0;
++    header.length = static_cast<uint32_t> (total);
++
++    iov_t siov[2 + 2 * qnx_batch_max_frames];
++    SETIOV (&siov[0], &header, sizeof (header));
++    SETIOV (&siov[1], &meta[0], sizeof (uint32_t));
++    size_t n = 2;
++    size_t m = 1;
++    for (std::deque<frame_t>::const_iterator it = batch_.begin ();
++         it != batch_.end (); ++it) {
++        meta[m] = it->more ? qnx_flag_more : 0;
++        meta[m + 1] = static_cast<uint32_t> (it->data.size ());
++        SETIOV (&siov[n], &meta[m], 2 * sizeof (uint32_t));
++        ++n;
++        SETIOV (&siov[n], const_cast<char *> (it->data.data ()),
++                it->data.size ());
++        ++n;
++        m += 2;
++    }
++    iov_t riov;
++    char reply_sink;
++    SETIOV (&riov, &reply_sink, 0);
++
++    return MsgSendv (_peer_coid, siov, static_cast<int> (n), &riov, 1);
++}
++
++void zmq::qnx_engine_t::restart_output ()
++{
++    while (true) {
++        if (_has_pending) {
++            if (!try_enqueue_send (_pending_frame)) {
++                //  Send queue still full; the sender thread pokes
++                //  us when it frees space, and in_event() retries.
++                return;
++            }
++            _has_pending = false;
++        }
++
++        msg_t msg;
++        if (_session->pull_msg (&msg) != 0) {
++            return;
++        }
++        if (msg.is_routing_id ()) {
++            //  Addressing frame for router-family sockets. The
++            //  connection is point-to-point, so the id can only be
++            //  the peer's; consume it like the ZMTP mechanisms do.
++            const int rc = msg.close ();
++            errno_assert (rc == 0);
++            continue;
++        }
++
++        frame_t frame;
++        frame.more = (msg.flags () & msg_t::more) != 0;
++        if (msg.is_subscribe () || msg.is_cancel ()) {
++            //  Subscriptions cross the wire in the ZMTP form - a
++            //  leading 0x01 (subscribe) or 0x00 (cancel) byte
++            //  before the topic - which is the form the receiving
++            //  xpub machinery accepts from a plain data frame.
++            //  Flattening the flagged msg_t to its topic bytes
++            //  alone loses the subscribe/cancel semantics entirely:
++            //  the peer never registers a subscription and a PUB
++            //  socket delivers nothing (transport test case 5).
++            frame.data.resize (msg.size () + 1);
++            frame.data[0] = msg.is_subscribe () ? '\x01' : '\x00';
++            if (msg.size () > 0) {
++                memcpy (&frame.data[1], msg.data (), msg.size ());
++            }
++        } else {
++            frame.data.assign (static_cast<const char *> (msg.data ()),
++                               msg.size ());
++        }
++        const int rc = msg.close ();
++        errno_assert (rc == 0);
++
++        if (!try_enqueue_send (frame)) {
++            //  Hold the pulled frame in the pending slot rather
++            //  than blocking the I/O thread in rendezvous; the
++            //  session pipe's HWM accounting is the backpressure
++            //  from here on.
++            _pending_frame = frame;
++            _has_pending = true;
++            return;
++        }
++    }
++}
++
++void zmq::qnx_engine_t::in_event ()
++{
++    //  The signaler is only a wakeup; the queues are the source of
++    //  truth. recv_failable because restart_input() calls us
++    //  directly, with no signal necessarily pending.
++    _signaler.recv_failable ();
++    {
++        scoped_lock_t lock (_queue_sync);
++        _signaled = false;
++    }
++
++    //  The sender thread may have freed send-queue space while the
++    //  I/O thread was stalled on a full queue; resume pulling.
++    {
++        bool resume = false;
++        {
++            scoped_lock_t lock (_send_sync);
++            if (_output_resumed) {
++                _output_resumed = false;
++                resume = true;
++            }
++        }
++        if (resume) {
++            restart_output ();
++        }
++    }
++
++    while (true) {
++        frame_t frame;
++        bool have_frame = false;
++        bool dead = false;
++        {
++            scoped_lock_t lock (_queue_sync);
++            if (!_queue.empty ()) {
++                frame = _queue.front ();
++                _queue.pop_front ();
++                _queue_space_cv.broadcast ();
++                have_frame = true;
++            }
++            dead = _peer_dead;
++        }
++        if (!have_frame) {
++            _session->flush ();
++            if (dead) {
++                error (connection_error);
++            }
++            return;
++        }
++
++        if (_input_dropping) {
++            //  Frames of an abandoned message: drop up to and
++            //  including its final frame.
++            if (!frame.more) {
++                _input_dropping = false;
++            }
++            continue;
++        }
++
++        msg_t msg;
++        int rc = msg.init_size (frame.data.size ());
++        errno_assert (rc == 0);
++        if (!frame.data.empty ()) {
++            memcpy (msg.data (), frame.data.data (), frame.data.size ());
++        }
++        if (frame.more) {
++            msg.set_flags (msg_t::more);
++        }
++
++        rc = _session->push_msg (&msg);
++        const int push_errno = errno;
++        const int rc2 = msg.close ();
++        errno_assert (rc2 == 0);
++        if (rc != 0) {
++            errno_assert (push_errno == EAGAIN);
++            if (_input_incomplete) {
++                //  Mid-message pipe-full: the partial message in
++                //  the pipe is unusable. Reset the session and drop
++                //  the rest of this message, keeping the frame
++                //  stream aligned at the next message boundary -
++                //  the same recovery udp_engine_t performs. The
++                //  failed frame itself is dropped as well; if it
++                //  was not the final frame, the remainder of the
++                //  message is dropped as it arrives.
++                _session->reset ();
++                _input_incomplete = false;
++                _input_dropping = frame.more;
++                _session->flush ();
++                continue;
++            }
++            //  At a message boundary: keep the frame for the next
++            //  restart_input() instead of dropping it.
++            {
++                scoped_lock_t lock (_queue_sync);
++                _queue.push_front (frame);
++            }
++            _session->flush ();
++            return;
++        }
++        _input_incomplete = frame.more;
++    }
++}
++
++bool zmq::qnx_engine_t::restart_input ()
++{
++    in_event ();
++    return true;
++}
++
++void zmq::qnx_engine_t::error (error_reason_t reason_)
++{
++    zmq_assert (_session);
++    _session->get_socket ()->event_disconnected (_endpoint, _chid);
++    _session->flush ();
++    //  The qnx:// handshake always completes before the engine is
++    //  created, so the session is told the connection was fully
++    //  established (this is what enables reconnect on the active
++    //  side and teardown on the passive side).
++    _session->engine_error (true, reason_);
++    terminate ();
++}
++
++const zmq::endpoint_uri_pair_t &zmq::qnx_engine_t::get_endpoint () const
++{
++    return _endpoint;
++}
++
++#endif
+diff --git a/src/qnx_engine.hpp b/src/qnx_engine.hpp
+new file mode 100644
+index 0000000..552df80
+--- /dev/null
++++ b/src/qnx_engine.hpp
+@@ -0,0 +1,172 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#ifndef __ZMQ_QNX_ENGINE_HPP_INCLUDED__
++#define __ZMQ_QNX_ENGINE_HPP_INCLUDED__
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include "io_object.hpp"
++#include "i_engine.hpp"
++#include "options.hpp"
++#include "signaler.hpp"
++#include "thread.hpp"
++#include "mutex.hpp"
++#include "condition_variable.hpp"
++
++#include <deque>
++#include <string>
++
++namespace zmq
++{
++class io_thread_t;
++class session_base_t;
++
++//  Engine for the qnx:// transport, modeled on udp_engine_t (a non-fd
++//  engine): the QNX handshake has already completed by the time the
++//  engine exists, so there is no handshake stage.
++//
++//  Input: a dedicated reader thread blocks in MsgReceive on the
++//  connection's channel and hands complete frames to the I/O thread
++//  through a bounded queue plus a signaler; beyond the queue's
++//  capacity the reader holds the sender's rcvid unreplied, which is
++//  where QNX rendezvous turns into backpressure.
++//
++//  Output (wave 2): restart_output() on the I/O thread no longer
++//  sends synchronously. It copies frames from the session pipe into
++//  a bounded send queue, and a dedicated sender thread performs the
++//  MsgSendv rendezvous, coalescing whatever frames are already
++//  queued into one BATCH message (a lone frame keeps the wave-1
++//  DATA form). The two bounded queues are the flow-control credit
++//  window: send queue full -> the I/O thread stops pulling from the
++//  pipe and ZMQ HWM accounting applies; receive queue full -> the
++//  reader stops replying and the peer's sender blocks. Frame order
++//  and frame boundaries are preserved end to end.
++class qnx_engine_t ZMQ_FINAL : public io_object_t, public i_engine
++{
++  public:
++    //  Takes ownership of chid_ (the per-connection receive channel)
++    //  and peer_coid_ (send handle to the peer's channel).
++    qnx_engine_t (const options_t &options_,
++                  int chid_,
++                  int peer_coid_,
++                  const std::string &peer_routing_id_,
++                  const endpoint_uri_pair_t &endpoint_);
++    ~qnx_engine_t ();
++
++    bool has_handshake_stage () ZMQ_FINAL { return false; }
++
++    //  i_engine interface implementation.
++    void plug (zmq::io_thread_t *io_thread_,
++               class session_base_t *session_);
++    void terminate ();
++    bool restart_input ();
++    void restart_output ();
++    void zap_msg_available () {}
++    const endpoint_uri_pair_t &get_endpoint () const;
++
++    //  i_poll_events interface implementation.
++    void in_event ();
++
++  private:
++    struct frame_t
++    {
++        std::string data;
++        bool more;
++
++        frame_t () : more (false) {}
++    };
++
++    //  Capacity of the reader thread's handoff queue. Beyond this the
++    //  reader holds the sender's rcvid unreplied, which is where QNX
++    //  rendezvous turns into backpressure.
++    enum
++    {
++        queue_capacity = 256
++    };
++
++    //  Capacity of the sender thread's queue. Beyond this the I/O
++    //  thread stops pulling from the session pipe (one pulled frame
++    //  is held in a pending slot) and the usual ZMQ HWM accounting
++    //  becomes the backpressure.
++    enum
++    {
++        send_queue_capacity = 1024
++    };
++
++    static void reader_thread_entry (void *arg_);
++    void reader_loop ();
++    bool enqueue_frame (const frame_t &frame_, int rcvid_);
++    bool enqueue_frame_noreply (const frame_t &frame_);
++    bool read_payload (const struct qnx_rx_t &rx_, std::string &out_);
++    void poke ();
++    void set_peer_dead ();
++    bool is_terminating ();
++    void error (error_reason_t reason_);
++    void stop_reader ();
++
++    static void sender_thread_entry (void *arg_);
++    void sender_loop ();
++    bool try_enqueue_send (const frame_t &frame_);
++    bool sender_stopping ();
++    int send_frame (const void *data_, size_t size_, bool more_);
++    int send_batch (const std::deque<frame_t> &batch_);
++    void stop_sender ();
++
++    const endpoint_uri_pair_t _endpoint;
++    options_t _options;
++
++    bool _plugged;
++    session_base_t *_session;
++    handle_t _handle;
++    signaler_t _signaler;
++
++    int _chid;
++    int _peer_coid;
++    const std::string _peer_routing_id;
++
++    thread_t _reader_thread;
++    bool _reader_started;
++
++    thread_t _sender_thread;
++    bool _sender_started;
++
++    mutex_t _queue_sync;
++    condition_variable_t _queue_space_cv;
++    std::deque<frame_t> _queue;
++    bool _signaled;
++    bool _peer_dead;
++    bool _terminating;
++
++    mutex_t _send_sync;
++    condition_variable_t _send_cv;
++    condition_variable_t _send_drained_cv;
++    std::deque<frame_t> _send_queue;
++    //  Set by the sender thread on its way out, whatever the reason;
++    //  terminate() drains against this flag.
++    bool _sender_done;
++    //  Set when the I/O thread found the send queue full and is
++    //  holding a pulled frame in _pending_frame.
++    bool _send_stalled;
++    //  Set by the sender thread when it freed send-queue space while
++    //  _send_stalled; consumed by in_event(), which resumes pulling.
++    bool _output_resumed;
++    bool _stop_sender;
++    bool _has_pending;
++    frame_t _pending_frame;
++
++    //  True while a multipart message has been partially pushed to
++    //  the session (the last pushed frame had MORE set).
++    bool _input_incomplete;
++
++    //  True while frames of a message that had to be abandoned
++    //  mid-way (pipe-full reset) are still arriving and must be
++    //  dropped up to its final frame.
++    bool _input_dropping;
++
++    ZMQ_NON_COPYABLE_NOR_MOVABLE (qnx_engine_t)
++};
++}
++
++#endif
++
++#endif
+diff --git a/src/qnx_listener.cpp b/src/qnx_listener.cpp
+new file mode 100644
+index 0000000..b9a9955
+--- /dev/null
++++ b/src/qnx_listener.cpp
+@@ -0,0 +1,231 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#include "precompiled.hpp"
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include "qnx_listener.hpp"
++#include "qnx_address.hpp"
++#include "qnx_engine.hpp"
++#include "qnx_transport.hpp"
++#include "session_base.hpp"
++#include "socket_base.hpp"
++#include "err.hpp"
++
++#include <string.h>
++#include <unistd.h>
++#include <sys/neutrino.h>
++
++//  Private pulse code the listener sends to its own channel to stop
++//  the accept thread. System pulse codes are all negative, so a
++//  positive code cannot collide with them.
++#define QNX_LISTENER_TERM_PULSE 0x51
++
++zmq::qnx_listener_t::qnx_listener_t (io_thread_t *io_thread_,
++                                     socket_base_t *socket_,
++                                     const options_t &options_) :
++    own_t (io_thread_, options_),
++    io_object_t (io_thread_),
++    _socket (socket_),
++    _attach (NULL),
++    _self_coid (-1),
++    _accept_started (false),
++    _terminating (false)
++{
++}
++
++zmq::qnx_listener_t::~qnx_listener_t ()
++{
++    zmq_assert (!_attach);
++    zmq_assert (!_accept_started);
++}
++
++int zmq::qnx_listener_t::set_local_address (const char *addr_)
++{
++    qnx_address_t addr;
++    int rc = addr.resolve (addr_);
++    if (rc != 0) {
++        return -1;
++    }
++    _name = addr.name ();
++    rc = addr.to_string (_endpoint);
++    errno_assert (rc == 0);
++
++    _attach = name_attach (NULL, _name.c_str (), 0);
++    if (!_attach) {
++        return -1;
++    }
++
++    //  A coid to our own channel, used to deliver the termination
++    //  pulse to the accept thread.
++    _self_coid =
++      ConnectAttach (0, getpid (), _attach->chid, _NTO_SIDE_CHANNEL, 0);
++    if (_self_coid == -1) {
++        const int saved_errno = errno;
++        name_detach (_attach, 0);
++        _attach = NULL;
++        errno = saved_errno;
++        return -1;
++    }
++
++    return 0;
++}
++
++int zmq::qnx_listener_t::get_local_address (std::string &addr_) const
++{
++    addr_ = _endpoint;
++    return addr_.empty () ? -1 : 0;
++}
++
++void zmq::qnx_listener_t::process_plug ()
++{
++    _accept_thread.start (&qnx_listener_t::accept_thread_entry, this,
++                          "qnx-listener");
++    _accept_started = true;
++}
++
++void zmq::qnx_listener_t::process_term (int linger_)
++{
++    _terminating = true;
++    if (_accept_started) {
++        MsgSendPulse (_self_coid, -1, QNX_LISTENER_TERM_PULSE, 0);
++        _accept_thread.stop ();
++        _accept_started = false;
++    }
++    if (_self_coid != -1) {
++        ConnectDetach (_self_coid);
++        _self_coid = -1;
++    }
++    if (_attach) {
++        name_detach (_attach, 0);
++        _attach = NULL;
++    }
++    own_t::process_term (linger_);
++}
++
++void zmq::qnx_listener_t::accept_thread_entry (void *arg_)
++{
++    static_cast<qnx_listener_t *> (arg_)->accept_loop ();
++}
++
++void zmq::qnx_listener_t::accept_loop ()
++{
++    while (!_terminating) {
++        qnx_rx_t rx;
++        const int rc = qnx_recv_header (_attach->chid, &rx);
++        if (rc == -1) {
++            if (_terminating) {
++                break;
++            }
++            continue;
++        }
++        if (rx.rcvid == 0) {
++            if (rx.pulse.code == QNX_LISTENER_TERM_PULSE) {
++                break;
++            }
++            //  Disconnect pulses for clients that died mid-handshake
++            //  and any other pulses carry no per-connection state on
++            //  the listener channel; ignore them.
++            continue;
++        }
++
++        if (rx.header.type != qnx_msg_hello
++            || rx.msglen != sizeof (qnx_hello_t)) {
++            MsgError (rx.rcvid, EPROTO);
++            continue;
++        }
++
++        qnx_hello_t hello;
++        memcpy (&hello, &rx.header, sizeof (rx.header));
++        memcpy (reinterpret_cast<char *> (&hello) + sizeof (rx.header),
++                rx.stage, rx.staged);
++        const size_t rest = sizeof (hello) - qnx_stage_size;
++        if (rest > 0) {
++            const ssize_t nread =
++              MsgRead (rx.rcvid,
++                       reinterpret_cast<char *> (&hello) + qnx_stage_size,
++                       rest, static_cast<int> (qnx_stage_size));
++            if (nread < 0 || static_cast<size_t> (nread) != rest) {
++                MsgError (rx.rcvid, EIO);
++                continue;
++            }
++        }
++
++        if (hello.header.length != sizeof (hello) - sizeof (hello.header)
++            || hello.version != qnx_wire_version
++            || hello.routing_id_size > qnx_max_routing_id_size
++            || !qnx_check_socket_type (options.type,
++                                       static_cast<int> (hello.socket_type))) {
++            MsgError (rx.rcvid, EPROTO);
++            continue;
++        }
++
++        //  Per-connection data channel for this peer.
++        const int chid = ChannelCreate (_NTO_CHF_DISCONNECT);
++        if (chid == -1) {
++            MsgError (rx.rcvid, errno);
++            continue;
++        }
++        const int peer_coid =
++          ConnectAttach (0, hello.reply_pid, hello.reply_chid, 0, 0);
++        if (peer_coid == -1) {
++            const int saved_errno = errno;
++            ChannelDestroy (chid);
++            MsgError (rx.rcvid, saved_errno);
++            continue;
++        }
++
++        qnx_ready_t ready;
++        memset (&ready, 0, sizeof (ready));
++        ready.header.type = qnx_msg_ready;
++        ready.header.flags = 0;
++        ready.header.length =
++          static_cast<uint32_t> (sizeof (ready) - sizeof (ready.header));
++        ready.version = qnx_wire_version;
++        ready.socket_type = static_cast<uint32_t> (options.type);
++        ready.pid = getpid ();
++        ready.chid = chid;
++        ready.routing_id_size =
++          static_cast<uint32_t> (options.routing_id_size);
++        if (options.routing_id_size > 0) {
++            memcpy (ready.routing_id, options.routing_id,
++                    options.routing_id_size);
++        }
++
++        if (MsgReply (rx.rcvid, 0, &ready, sizeof (ready)) == -1) {
++            ConnectDetach (peer_coid);
++            ChannelDestroy (chid);
++            continue;
++        }
++
++        const std::string peer_routing_id (hello.routing_id,
++                                           hello.routing_id_size);
++        create_session (chid, peer_coid, peer_routing_id);
++    }
++}
++
++void zmq::qnx_listener_t::create_session (
++  int chid_, int peer_coid_, const std::string &peer_routing_id_)
++{
++    const endpoint_uri_pair_t endpoint_pair (_endpoint, _endpoint,
++                                             endpoint_type_bind);
++
++    qnx_engine_t *engine = new (std::nothrow)
++      qnx_engine_t (options, chid_, peer_coid_, peer_routing_id_,
++                    endpoint_pair);
++    alloc_assert (engine);
++
++    io_thread_t *io_thread = choose_io_thread (options.affinity);
++    zmq_assert (io_thread);
++
++    session_base_t *session =
++      session_base_t::create (io_thread, false, _socket, options, NULL);
++    errno_assert (session);
++    session->inc_seqnum ();
++    launch_child (session);
++    send_attach (session, engine, false);
++
++    _socket->event_accepted (endpoint_pair, chid_);
++}
++
++#endif
+diff --git a/src/qnx_listener.hpp b/src/qnx_listener.hpp
+new file mode 100644
+index 0000000..c54e013
+--- /dev/null
++++ b/src/qnx_listener.hpp
+@@ -0,0 +1,69 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#ifndef __ZMQ_QNX_LISTENER_HPP_INCLUDED__
++#define __ZMQ_QNX_LISTENER_HPP_INCLUDED__
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include <string>
++
++#include "own.hpp"
++#include "io_object.hpp"
++#include "options.hpp"
++#include "thread.hpp"
++
++#include <sys/dispatch.h>
++
++namespace zmq
++{
++class io_thread_t;
++class socket_base_t;
++
++//  Listener for the qnx:// transport. Unlike the fd-based listeners
++//  it owns an accept thread: name_attach gives us a channel, not a
++//  pollable fd with accept semantics, so HELLO handshakes are
++//  received by a thread blocked in MsgReceive. Accepted connections
++//  are handed to sessions with the usual launch_child + send_attach
++//  commands, which are mailbox-based and safe to issue from here.
++class qnx_listener_t ZMQ_FINAL : public own_t, public io_object_t
++{
++  public:
++    qnx_listener_t (zmq::io_thread_t *io_thread_,
++                    zmq::socket_base_t *socket_,
++                    const options_t &options_);
++    ~qnx_listener_t ();
++
++    //  Set address to listen on.
++    int set_local_address (const char *addr_);
++
++    int get_local_address (std::string &addr_) const;
++
++  protected:
++    //  own_t handlers.
++    void process_plug ();
++    void process_term (int linger_);
++
++  private:
++    static void accept_thread_entry (void *arg_);
++    void accept_loop ();
++    void create_session (int chid_,
++                         int peer_coid_,
++                         const std::string &peer_routing_id_);
++
++    socket_base_t *_socket;
++    name_attach_t *_attach;
++    int _self_coid;
++    std::string _endpoint;
++    std::string _name;
++
++    thread_t _accept_thread;
++    bool _accept_started;
++    bool _terminating;
++
++    ZMQ_NON_COPYABLE_NOR_MOVABLE (qnx_listener_t)
++};
++}
++
++#endif
++
++#endif
+diff --git a/src/qnx_transport.cpp b/src/qnx_transport.cpp
+new file mode 100644
+index 0000000..45b23eb
+--- /dev/null
++++ b/src/qnx_transport.cpp
+@@ -0,0 +1,100 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#include "precompiled.hpp"
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include "qnx_transport.hpp"
++
++#include <string.h>
++#include <sys/neutrino.h>
++
++int zmq::qnx_recv_header (int chid_, qnx_rx_t *rx_)
++{
++    union
++    {
++        char raw[qnx_stage_size];
++        struct _pulse pulse;
++        qnx_wire_header_t header;
++    } u;
++
++    struct _msg_info info;
++    const int rcvid = MsgReceive (chid_, u.raw, sizeof (u.raw), &info);
++    if (rcvid == -1) {
++        rx_->rcvid = -1;
++        return -1;
++    }
++    if (rcvid == 0) {
++        rx_->rcvid = 0;
++        rx_->pulse = u.pulse;
++        return 0;
++    }
++
++    rx_->rcvid = rcvid;
++    rx_->header = u.header;
++    rx_->msglen = static_cast<size_t> (info.srcmsglen);
++    const size_t received = static_cast<size_t> (info.msglen);
++    rx_->staged = received > sizeof (qnx_wire_header_t)
++                    ? received - sizeof (qnx_wire_header_t)
++                    : 0;
++    if (rx_->staged > 0) {
++        memcpy (rx_->stage, u.raw + sizeof (qnx_wire_header_t), rx_->staged);
++    }
++    return rcvid;
++}
++
++bool zmq::qnx_check_socket_type (int local_type_, int peer_type_)
++{
++    //  Numeric mirror of mechanism_t::check_socket_type: the set of
++    //  peer socket types a local socket type may talk to.
++    switch (local_type_) {
++        case ZMQ_REQ:
++            return peer_type_ == ZMQ_REP || peer_type_ == ZMQ_ROUTER;
++        case ZMQ_REP:
++            return peer_type_ == ZMQ_REQ || peer_type_ == ZMQ_DEALER;
++        case ZMQ_DEALER:
++            return peer_type_ == ZMQ_REP || peer_type_ == ZMQ_DEALER
++                   || peer_type_ == ZMQ_ROUTER;
++        case ZMQ_ROUTER:
++            return peer_type_ == ZMQ_REQ || peer_type_ == ZMQ_DEALER
++                   || peer_type_ == ZMQ_ROUTER;
++        case ZMQ_PUSH:
++            return peer_type_ == ZMQ_PULL;
++        case ZMQ_PULL:
++            return peer_type_ == ZMQ_PUSH;
++        case ZMQ_PUB:
++            return peer_type_ == ZMQ_SUB || peer_type_ == ZMQ_XSUB;
++        case ZMQ_SUB:
++            return peer_type_ == ZMQ_PUB || peer_type_ == ZMQ_XPUB;
++        case ZMQ_XPUB:
++            return peer_type_ == ZMQ_SUB || peer_type_ == ZMQ_XSUB;
++        case ZMQ_XSUB:
++            return peer_type_ == ZMQ_PUB || peer_type_ == ZMQ_XPUB;
++        case ZMQ_PAIR:
++            return peer_type_ == ZMQ_PAIR;
++#ifdef ZMQ_BUILD_DRAFT_API
++        case ZMQ_SERVER:
++            return peer_type_ == ZMQ_CLIENT;
++        case ZMQ_CLIENT:
++            return peer_type_ == ZMQ_SERVER;
++        case ZMQ_RADIO:
++            return peer_type_ == ZMQ_DISH;
++        case ZMQ_DISH:
++            return peer_type_ == ZMQ_RADIO;
++        case ZMQ_GATHER:
++            return peer_type_ == ZMQ_SCATTER;
++        case ZMQ_SCATTER:
++            return peer_type_ == ZMQ_GATHER;
++        case ZMQ_DGRAM:
++            return peer_type_ == ZMQ_DGRAM;
++        case ZMQ_PEER:
++            return peer_type_ == ZMQ_PEER;
++        case ZMQ_CHANNEL:
++            return peer_type_ == ZMQ_CHANNEL;
++#endif
++        default:
++            return false;
++    }
++}
++
++#endif
+diff --git a/src/qnx_transport.hpp b/src/qnx_transport.hpp
+new file mode 100644
+index 0000000..adf7420
+--- /dev/null
++++ b/src/qnx_transport.hpp
+@@ -0,0 +1,137 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++
++#ifndef __ZMQ_QNX_TRANSPORT_HPP_INCLUDED__
++#define __ZMQ_QNX_TRANSPORT_HPP_INCLUDED__
++
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++
++#include <stdint.h>
++#include <stddef.h>
++#include <string>
++
++#include <sys/neutrino.h>
++
++namespace zmq
++{
++//  Wire format of the qnx:// transport.
++//
++//  Every QNX message starts with a fixed-size header. The transport is
++//  frame-faithful: one ZMQ frame maps to exactly one QNX DATA message,
++//  with the MORE bit carried in the header flags. No byte-stream
++//  framing (ZMTP) is emulated; peers are always this build of libzmq,
++//  the same scope upstream accepts for its UDP engine.
++//
++//  Connection establishment uses two further message types on the
++//  listener's name_attach channel: HELLO (client -> listener) and the
++//  MsgReply payload READY (listener -> client). After the handshake
++//  both peers hold a dedicated per-connection channel plus a coid to
++//  the peer's channel, and only DATA and BATCH messages flow.
++//
++//  BATCH (wave 2) coalesces several frames into one QNX message to
++//  amortize the MsgSend rendezvous across them. Its payload is:
++//  uint32 frame count, then per frame a uint32 flags word (the
++//  frame's qnx_flag_* bits), a uint32 length and the payload bytes.
++//  Frame boundaries and MORE bits survive bit-exact - a batch is a
++//  container, not a stream - so frame-faithfulness is unchanged.
++//  The sender only ever batches frames that are already queued; it
++//  never waits to fill a batch, and a lone frame keeps the plain
++//  DATA form, so the request/reply latency path is byte-identical
++//  to wave 1.
++
++struct qnx_wire_header_t
++{
++    uint32_t type;   //  qnx_msg_* below
++    uint32_t flags;  //  qnx_flag_* below (DATA only)
++    uint32_t length; //  payload bytes following the header
++};
++
++enum
++{
++    qnx_msg_hello = 1,
++    qnx_msg_ready = 2,
++    qnx_msg_data = 3,
++    qnx_msg_batch = 4
++};
++
++//  Batching limits of the wave-2 output path: at most this many
++//  frames, and at most this many payload bytes, per BATCH message.
++//  A single frame larger than the byte limit is never batched; it
++//  travels alone in the DATA form, as in wave 1.
++enum
++{
++    qnx_batch_max_frames = 32,
++    qnx_batch_max_payload = 65536
++};
++
++enum
++{
++    qnx_flag_more = 0x01
++};
++
++enum
++{
++    qnx_wire_version = 1
++};
++
++//  Maximum size of a routing-id blob exchanged in the handshake.
++//  Matches the storage bound of options_t::routing_id.
++enum
++{
++    qnx_max_routing_id_size = 256
++};
++
++struct qnx_hello_t
++{
++    qnx_wire_header_t header;
++    uint32_t version;
++    uint32_t socket_type;
++    int32_t reply_pid;
++    int32_t reply_chid;
++    uint32_t routing_id_size;
++    char routing_id[qnx_max_routing_id_size];
++};
++
++struct qnx_ready_t
++{
++    qnx_wire_header_t header;
++    uint32_t version;
++    uint32_t socket_type;
++    int32_t pid;
++    int32_t chid;
++    uint32_t routing_id_size;
++    char routing_id[qnx_max_routing_id_size];
++};
++
++//  Result of receiving the first chunk of the next message (or a
++//  pulse) on a qnx:// channel. The kernel stages up to
++//  qnx_stage_size bytes of the message; any remainder is fetched by
++//  the caller with MsgRead at offset qnx_stage_size.
++enum
++{
++    qnx_stage_size = 64
++};
++
++struct qnx_rx_t
++{
++    int rcvid; //  > 0: message; 0: pulse; -1: error (errno set)
++    struct _pulse pulse;
++    qnx_wire_header_t header;
++    size_t msglen; //  full sender message length, header included
++    size_t staged; //  payload bytes already present in stage[]
++    char stage[qnx_stage_size - sizeof (qnx_wire_header_t)];
++};
++
++//  Receive the first chunk of the next message or pulse on chid_.
++//  Returns rx_->rcvid. The sender of a message stays blocked until
++//  the caller replies (MsgReply/MsgError) or reads the remainder
++//  (MsgRead) and then replies.
++int qnx_recv_header (int chid_, qnx_rx_t *rx_);
++
++//  Socket-type compatibility of a qnx:// handshake, mirroring the
++//  pairings mechanism_t::check_socket_type enforces for ZMTP.
++bool qnx_check_socket_type (int local_type_, int peer_type_);
++}
++
++#endif
++
++#endif
