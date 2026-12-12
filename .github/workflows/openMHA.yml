@@ -1,0 +1,61 @@
+name: openMHA
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/openMHA.yml'
+      - 'ports/openMHA/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/openMHA.yml'
+      - 'ports/openMHA/**'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        qnx_env: [ 800 ]
+    name: Build for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'openMHA')))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Checkout libsndfile
+        uses: actions/checkout@v4
+        with:
+          repository: libsndfile/libsndfile
+          path: libsndfile
+          ref: 1.2.2
+
+      - name: Checkout openMHA
+        uses: actions/checkout@v4
+        with:
+          repository: usv240/openMHA
+          path: openMHA
+          # Pinned: the head of the qnx-build branch, offered upstream as
+          # HoerTech-gGmbH/openMHA#76. Switch to an upstream release tag once
+          # QNX support is merged there.
+          ref: c2c7502fb1c1930af8283ede8b4d735a447d9079
+
+      - name: Build openMHA
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          QNX_PROJECT_ROOT="$(pwd)/libsndfile" make -C build-files/ports/libsndfile install JLEVEL=4
+          make -C build-files/ports/openMHA install JLEVEL=4
