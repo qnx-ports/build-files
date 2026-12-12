@@ -1,0 +1,428 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0346227..8da48f1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -492,6 +492,11 @@ endif()
+ if(NOT WIN32)
+   set(ZMQ_HAVE_IPC 1)
+   set(ZMQ_HAVE_STRUCT_SOCKADDR_UN 1)
++  if(CMAKE_SYSTEM_NAME MATCHES "QNX")
++    #  The qnx:// transport (native Neutrino message passing) is
++    #  only available when targeting QNX.
++    set(ZMQ_HAVE_QNX_TRANSPORT 1)
++  endif()
+ else()
+   check_include_files("winsock2.h;afunix.h" ZMQ_HAVE_IPC)
+   if(ZMQ_HAVE_IPC)
+@@ -996,6 +1001,7 @@ set(cxx-sources
+     dish.cpp
+     udp_engine.cpp
+     udp_address.cpp
++    # qnx sources are appended below, gated on ZMQ_HAVE_QNX_TRANSPORT
+     scatter.cpp
+     gather.cpp
+     ip_resolver.cpp
+@@ -1212,6 +1218,11 @@ if(ZMQ_HAVE_TIPC)
+   list(APPEND cxx-sources tipc_address.cpp tipc_connecter.cpp tipc_listener.cpp)
+ endif()
+ 
++if(ZMQ_HAVE_QNX_TRANSPORT)
++  list(APPEND cxx-sources qnx_address.cpp qnx_transport.cpp qnx_engine.cpp qnx_listener.cpp
++       qnx_connecter.cpp)
++endif()
++
+ # -----------------------------------------------------------------------------
+ # source generators
+ 
+diff --git a/builds/cmake/platform.hpp.in b/builds/cmake/platform.hpp.in
+index a06390a..4cf1ced 100644
+--- a/builds/cmake/platform.hpp.in
++++ b/builds/cmake/platform.hpp.in
+@@ -71,6 +71,7 @@
+ #cmakedefine ZMQ_HAVE_OPENPGM
+ #cmakedefine ZMQ_HAVE_NORM
+ #cmakedefine ZMQ_HAVE_VMCI
++#cmakedefine ZMQ_HAVE_QNX_TRANSPORT
+ 
+ #cmakedefine ZMQ_MAKE_VALGRIND_HAPPY
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index d342202..4c9fc93 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -128,6 +128,10 @@ if(NOT WIN32)
+     list(APPEND tests test_fork)
+   endif()
+ 
++  if(ZMQ_HAVE_QNX_TRANSPORT)
++    list(APPEND tests test_qnx_transport)
++  endif()
++
+   if(CMAKE_SYSTEM_NAME MATCHES "Linux")
+     list(APPEND tests test_abstract_ipc)
+ 
+@@ -317,6 +321,10 @@ endforeach()
+ # override timeout for these tests
+ set_tests_properties(test_heartbeats PROPERTIES TIMEOUT 60)
+ 
++if(ZMQ_HAVE_QNX_TRANSPORT)
++  set_tests_properties(test_qnx_transport PROPERTIES TIMEOUT 120)
++endif()
++
+ if(WIN32 AND ENABLE_DRAFTS)
+   set_tests_properties(test_radio_dish PROPERTIES TIMEOUT 30)
+ endif()
+diff --git a/tests/test_qnx_transport.cpp b/tests/test_qnx_transport.cpp
+new file mode 100644
+index 0000000..5ea432d
+--- /dev/null
++++ b/tests/test_qnx_transport.cpp
+@@ -0,0 +1,348 @@
++// SPDX-License-Identifier: MPL-2.0
++
++//  Tests for the qnx:// transport (QNX native message passing).
++//  Only built when ZMQ_HAVE_QNX_TRANSPORT is defined.
++//
++//  Cases:
++//    1. PAIR ping-pong + multipart integrity, ZMQ_QNX_PRIORITY
++//       option round-trip
++//    2. REQ/REP, two round trips
++//    3. ROUTER/DEALER with an explicit routing id
++//    4. Peer death: a killed client must surface as
++//       ZMQ_EVENT_DISCONNECTED on the server socket's monitor
++//       (the _NTO_CHF_DISCONNECT pulse path), with no heartbeat
++//       traffic involved
++//    5. PUB/SUB: two subscribers with different topic prefixes
++//       must each receive only their own topic over qnx://
++
++#include <zmq.h>
++#include "testutil_monitoring.hpp"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <signal.h>
++#include <time.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++
++static int failures = 0;
++
++#define CHECK(cond)                                                            \
++    do {                                                                       \
++        if (!(cond)) {                                                         \
++            fprintf (stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);   \
++            ++failures;                                                        \
++        }                                                                      \
++    } while (0)
++
++static void msleep (int ms_)
++{
++    struct timespec ts;
++    ts.tv_sec = ms_ / 1000;
++    ts.tv_nsec = (ms_ % 1000) * 1000000L;
++    nanosleep (&ts, NULL);
++}
++
++static void make_endpoint (char *buf_, size_t size_, const char *tag_)
++{
++    snprintf (buf_, size_, "qnx://tq-%s-%d", tag_,
++              static_cast<int> (getpid ()));
++}
++
++//  Receive one frame with a timeout. Returns the frame length, or
++//  -1 on timeout/error. Sets *more_ when non-NULL.
++static int recv_frame (void *sock_, char *buf_, size_t size_, int timeout_ms_,
++                       int *more_)
++{
++    zmq_pollitem_t item;
++    item.socket = sock_;
++    item.fd = 0;
++    item.events = ZMQ_POLLIN;
++    item.revents = 0;
++    const int rc = zmq_poll (&item, 1, timeout_ms_);
++    if (rc <= 0) {
++        return -1;
++    }
++    const int n = zmq_recv (sock_, buf_, size_, 0);
++    if (n < 0) {
++        return -1;
++    }
++    if (more_) {
++        size_t vsize = sizeof (*more_);
++        if (zmq_getsockopt (sock_, ZMQ_RCVMORE, more_, &vsize) != 0) {
++            return -1;
++        }
++    }
++    return n;
++}
++
++static int recv_expect (void *sock_, const char *expect_, int timeout_ms_)
++{
++    char buf[512];
++    const int n = recv_frame (sock_, buf, sizeof (buf) - 1, timeout_ms_, NULL);
++    if (n < 0) {
++        return -1;
++    }
++    buf[n] = '\0';
++    return strcmp (buf, expect_) == 0 ? 0 : -1;
++}
++
++static void test_pair ()
++{
++    fprintf (stderr, "case 1: PAIR ping-pong + multipart\n");
++    char endpoint[128];
++    make_endpoint (endpoint, sizeof (endpoint), "pair");
++
++    void *ctx = zmq_ctx_new ();
++    CHECK (ctx != NULL);
++    void *server = zmq_socket (ctx, ZMQ_PAIR);
++    void *client = zmq_socket (ctx, ZMQ_PAIR);
++    CHECK (server != NULL && client != NULL);
++
++    //  Exercise the ZMQ_QNX_PRIORITY option plumbing.
++    int prio = 21;
++    CHECK (zmq_setsockopt (client, ZMQ_QNX_PRIORITY, &prio, sizeof (prio))
++           == 0);
++    int got = -2;
++    size_t gotsize = sizeof (got);
++    CHECK (zmq_getsockopt (client, ZMQ_QNX_PRIORITY, &got, &gotsize) == 0);
++    CHECK (got == 21);
++
++    CHECK (zmq_bind (server, endpoint) == 0);
++    CHECK (zmq_connect (client, endpoint) == 0);
++
++    CHECK (zmq_send (client, "hello", 5, 0) == 5);
++    CHECK (recv_expect (server, "hello", 10000) == 0);
++
++    //  Multipart: three frames, integrity + RCVMORE flags.
++    CHECK (zmq_send (server, "one", 3, ZMQ_SNDMORE) == 3);
++    CHECK (zmq_send (server, "two", 3, ZMQ_SNDMORE) == 3);
++    CHECK (zmq_send (server, "three", 5, 0) == 5);
++
++    char buf[64];
++    int more = 0;
++    int n = recv_frame (client, buf, sizeof (buf) - 1, 10000, &more);
++    CHECK (n == 3 && more == 1);
++    buf[n > 0 ? n : 0] = '\0';
++    CHECK (strcmp (buf, "one") == 0);
++    n = recv_frame (client, buf, sizeof (buf) - 1, 10000, &more);
++    CHECK (n == 3 && more == 1);
++    buf[n > 0 ? n : 0] = '\0';
++    CHECK (strcmp (buf, "two") == 0);
++    n = recv_frame (client, buf, sizeof (buf) - 1, 10000, &more);
++    CHECK (n == 5 && more == 0);
++    buf[n > 0 ? n : 0] = '\0';
++    CHECK (strcmp (buf, "three") == 0);
++
++    CHECK (zmq_close (client) == 0);
++    CHECK (zmq_close (server) == 0);
++    CHECK (zmq_ctx_term (ctx) == 0);
++}
++
++static void test_reqrep ()
++{
++    fprintf (stderr, "case 2: REQ/REP round trips\n");
++    char endpoint[128];
++    make_endpoint (endpoint, sizeof (endpoint), "reqrep");
++
++    void *ctx = zmq_ctx_new ();
++    void *rep = zmq_socket (ctx, ZMQ_REP);
++    void *req = zmq_socket (ctx, ZMQ_REQ);
++    CHECK (rep != NULL && req != NULL);
++    CHECK (zmq_bind (rep, endpoint) == 0);
++    CHECK (zmq_connect (req, endpoint) == 0);
++
++    for (int i = 0; i < 2; ++i) {
++        char question[32], answer[32];
++        snprintf (question, sizeof (question), "question-%d", i);
++        snprintf (answer, sizeof (answer), "answer-%d", i);
++        CHECK (zmq_send (req, question, strlen (question), 0)
++               == static_cast<int> (strlen (question)));
++        CHECK (recv_expect (rep, question, 10000) == 0);
++        CHECK (zmq_send (rep, answer, strlen (answer), 0)
++               == static_cast<int> (strlen (answer)));
++        CHECK (recv_expect (req, answer, 10000) == 0);
++    }
++
++    CHECK (zmq_close (req) == 0);
++    CHECK (zmq_close (rep) == 0);
++    CHECK (zmq_ctx_term (ctx) == 0);
++}
++
++static void test_router_dealer ()
++{
++    fprintf (stderr, "case 3: ROUTER/DEALER routing id\n");
++    char endpoint[128];
++    make_endpoint (endpoint, sizeof (endpoint), "router");
++
++    void *ctx = zmq_ctx_new ();
++    void *router = zmq_socket (ctx, ZMQ_ROUTER);
++    void *dealer = zmq_socket (ctx, ZMQ_DEALER);
++    CHECK (router != NULL && dealer != NULL);
++    CHECK (zmq_setsockopt (dealer, ZMQ_ROUTING_ID, "dealer-A", 8) == 0);
++    CHECK (zmq_bind (router, endpoint) == 0);
++    CHECK (zmq_connect (dealer, endpoint) == 0);
++
++    CHECK (zmq_send (dealer, "ping", 4, 0) == 4);
++
++    char buf[64];
++    int more = 0;
++    int n = recv_frame (router, buf, sizeof (buf) - 1, 10000, &more);
++    CHECK (n == 8 && more == 1);
++    buf[n > 0 ? n : 0] = '\0';
++    CHECK (strcmp (buf, "dealer-A") == 0);
++    n = recv_frame (router, buf, sizeof (buf) - 1, 10000, &more);
++    CHECK (n == 4 && more == 0);
++    buf[n > 0 ? n : 0] = '\0';
++    CHECK (strcmp (buf, "ping") == 0);
++
++    CHECK (zmq_send (router, "dealer-A", 8, ZMQ_SNDMORE) == 8);
++    CHECK (zmq_send (router, "pong", 4, 0) == 4);
++    CHECK (recv_expect (dealer, "pong", 10000) == 0);
++
++    CHECK (zmq_close (dealer) == 0);
++    CHECK (zmq_close (router) == 0);
++    CHECK (zmq_ctx_term (ctx) == 0);
++}
++
++static void test_peer_death ()
++{
++    fprintf (stderr, "case 4: peer death detection (SIGKILL)\n");
++    char endpoint[128];
++    make_endpoint (endpoint, sizeof (endpoint), "death");
++
++    void *ctx = zmq_ctx_new ();
++    void *server = zmq_socket (ctx, ZMQ_PAIR);
++    CHECK (server != NULL);
++    CHECK (zmq_socket_monitor (server, "inproc://tq-monitor-death",
++                               ZMQ_EVENT_DISCONNECTED)
++           == 0);
++    void *monitor = zmq_socket (ctx, ZMQ_PAIR);
++    CHECK (monitor != NULL);
++    CHECK (zmq_connect (monitor, "inproc://tq-monitor-death") == 0);
++    CHECK (zmq_bind (server, endpoint) == 0);
++
++    const pid_t child = fork ();
++    CHECK (child >= 0);
++    if (child == 0) {
++        //  Child: fresh context, connect, prove the data plane is
++        //  up, then wait to be killed.
++        void *cctx = zmq_ctx_new ();
++        void *csock = zmq_socket (cctx, ZMQ_PAIR);
++        if (csock && zmq_connect (csock, endpoint) == 0) {
++            zmq_send (csock, "alive", 5, 0);
++        }
++        for (;;) {
++            pause ();
++        }
++        _exit (0);
++    }
++
++    CHECK (recv_expect (server, "alive", 15000) == 0);
++
++    CHECK (kill (child, SIGKILL) == 0);
++    int status = 0;
++    CHECK (waitpid (child, &status, 0) == child);
++
++    //  The disconnect pulse must tear the session down; the monitor
++    //  event is the public-API observable. No heartbeats are
++    //  configured, so this can only come from the pulse path.
++    int saw_disconnect = 0;
++    for (int waited = 0; waited < 20000 && !saw_disconnect; waited += 500) {
++        int value = 0;
++        char *address = NULL;
++        const int event =
++          get_monitor_event_with_timeout (monitor, &value, &address, 500);
++        free (address);
++        if (event == ZMQ_EVENT_DISCONNECTED) {
++            saw_disconnect = 1;
++        }
++    }
++    CHECK (saw_disconnect == 1);
++
++    CHECK (zmq_close (monitor) == 0);
++    CHECK (zmq_close (server) == 0);
++    CHECK (zmq_ctx_term (ctx) == 0);
++}
++
++static void test_pubsub ()
++{
++    fprintf (stderr, "case 5: PUB/SUB topic filtering\n");
++    char endpoint[128];
++    make_endpoint (endpoint, sizeof (endpoint), "pubsub");
++
++    void *ctx = zmq_ctx_new ();
++    void *pub = zmq_socket (ctx, ZMQ_PUB);
++    void *sub_a = zmq_socket (ctx, ZMQ_SUB);
++    void *sub_b = zmq_socket (ctx, ZMQ_SUB);
++    CHECK (pub != NULL && sub_a != NULL && sub_b != NULL);
++    CHECK (zmq_bind (pub, endpoint) == 0);
++    CHECK (zmq_connect (sub_a, endpoint) == 0);
++    CHECK (zmq_connect (sub_b, endpoint) == 0);
++    CHECK (zmq_setsockopt (sub_a, ZMQ_SUBSCRIBE, "alpha", 5) == 0);
++    CHECK (zmq_setsockopt (sub_b, ZMQ_SUBSCRIBE, "beta", 4) == 0);
++
++    //  Subscriptions propagate asynchronously, so publish in a
++    //  loop until both subscribers confirm their filter. Each
++    //  round carries a fresh sequence number, and a frame whose
++    //  topic does not match the receiving socket fails the check
++    //  immediately (cross-filtering is part of the assertion).
++    int got_a = 0, got_b = 0;
++    char buf[64];
++    for (int round = 0; round < 500 && !(got_a && got_b); ++round) {
++        char ma[32], mb[32];
++        snprintf (ma, sizeof (ma), "alpha-%d", round);
++        snprintf (mb, sizeof (mb), "beta-%d", round);
++        zmq_send (pub, ma, strlen (ma), 0);
++        zmq_send (pub, mb, strlen (mb), 0);
++        int n = recv_frame (sub_a, buf, sizeof (buf) - 1, 10, NULL);
++        if (n > 0) {
++            buf[n] = '\0';
++            CHECK (strncmp (buf, "alpha-", 6) == 0);
++            got_a = 1;
++        }
++        n = recv_frame (sub_b, buf, sizeof (buf) - 1, 10, NULL);
++        if (n > 0) {
++            buf[n] = '\0';
++            CHECK (strncmp (buf, "beta-", 5) == 0);
++            got_b = 1;
++        }
++    }
++    CHECK (got_a == 1);
++    CHECK (got_b == 1);
++
++    //  Drain: anything still queued for a subscriber must also
++    //  match its own topic.
++    int n;
++    while ((n = recv_frame (sub_a, buf, sizeof (buf) - 1, 200, NULL)) > 0) {
++        buf[n] = '\0';
++        CHECK (strncmp (buf, "alpha-", 6) == 0);
++    }
++    while ((n = recv_frame (sub_b, buf, sizeof (buf) - 1, 200, NULL)) > 0) {
++        buf[n] = '\0';
++        CHECK (strncmp (buf, "beta-", 5) == 0);
++    }
++
++    CHECK (zmq_close (sub_a) == 0);
++    CHECK (zmq_close (sub_b) == 0);
++    CHECK (zmq_close (pub) == 0);
++    CHECK (zmq_ctx_term (ctx) == 0);
++}
++
++int main ()
++{
++    test_pair ();
++    test_reqrep ();
++    test_router_dealer ();
++    test_peer_death ();
++    test_pubsub ();
++
++    if (failures == 0) {
++        fprintf (stderr, "test_qnx_transport: ALL PASS\n");
++        return 0;
++    }
++    fprintf (stderr, "test_qnx_transport: %d FAILURES\n", failures);
++    return 1;
++}
