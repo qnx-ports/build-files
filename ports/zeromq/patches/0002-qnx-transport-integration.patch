@@ -1,0 +1,240 @@
+diff --git a/include/zmq.h b/include/zmq.h
+index 6520b07..2f041cb 100644
+--- a/include/zmq.h
++++ b/include/zmq.h
+@@ -349,6 +349,9 @@ ZMQ_EXPORT const char *zmq_msg_gets (const zmq_msg_t *msg_,
+ #define ZMQ_GSSAPI_PRINCIPAL_NAMETYPE 90
+ #define ZMQ_GSSAPI_SERVICE_PRINCIPAL_NAMETYPE 91
+ #define ZMQ_BINDTODEVICE 92
++/*  QNX qnx:// transport extension: priority of the engine reader    */
++/*  thread (see doc/zmq_qnx.txt). -1 (default) leaves it untouched.  */
++#define ZMQ_QNX_PRIORITY 125
+ 
+ /*  Message options                                                           */
+ #define ZMQ_MORE 1
+diff --git a/src/address.cpp b/src/address.cpp
+index f69a75d..7dcef18 100644
+--- a/src/address.cpp
++++ b/src/address.cpp
+@@ -14,6 +14,9 @@
+ #if defined ZMQ_HAVE_VMCI
+ #include "vmci_address.hpp"
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++#include "qnx_address.hpp"
++#endif
+ 
+ #include <string>
+ #include <sstream>
+@@ -60,6 +63,11 @@ zmq::address_t::~address_t ()
+         LIBZMQ_DELETE (resolved.vmci_addr);
+     }
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++    else if (protocol == protocol_name::qnx) {
++        LIBZMQ_DELETE (resolved.qnx_addr);
++    }
++#endif
+ }
+ 
+ int zmq::address_t::to_string (std::string &addr_) const
+@@ -88,6 +96,10 @@ int zmq::address_t::to_string (std::string &addr_) const
+     if (protocol == protocol_name::vmci && resolved.vmci_addr)
+         return resolved.vmci_addr->to_string (addr_);
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++    if (protocol == protocol_name::qnx && resolved.qnx_addr)
++        return resolved.qnx_addr->to_string (addr_);
++#endif
+ 
+     if (!protocol.empty () && !address.empty ()) {
+         std::stringstream s;
+diff --git a/src/address.hpp b/src/address.hpp
+index 0082646..e10c9ed 100644
+--- a/src/address.hpp
++++ b/src/address.hpp
+@@ -31,6 +31,9 @@ class tipc_address_t;
+ #if defined ZMQ_HAVE_VMCI
+ class vmci_address_t;
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++class qnx_address_t;
++#endif
+ 
+ namespace protocol_name
+ {
+@@ -59,6 +62,9 @@ static const char tipc[] = "tipc";
+ #if defined ZMQ_HAVE_VMCI
+ static const char vmci[] = "vmci";
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++static const char qnx[] = "qnx";
++#endif
+ }
+ 
+ struct address_t
+@@ -94,6 +100,9 @@ struct address_t
+ #endif
+ #if defined ZMQ_HAVE_VMCI
+         vmci_address_t *vmci_addr;
++#endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++        qnx_address_t *qnx_addr;
+ #endif
+     } resolved;
+ 
+diff --git a/src/options.cpp b/src/options.cpp
+index acaeb84..56b3f46 100644
+--- a/src/options.cpp
++++ b/src/options.cpp
+@@ -176,6 +176,7 @@ zmq::options_t::options_t () :
+     recovery_ivl (10000),
+     multicast_hops (1),
+     multicast_maxtpdu (1500),
++    qnx_priority (-1),
+     sndbuf (-1),
+     rcvbuf (-1),
+     tos (0),
+@@ -431,6 +432,13 @@ int zmq::options_t::setsockopt (int option_,
+             }
+             break;
+ 
++        case ZMQ_QNX_PRIORITY:
++            if (is_int && value >= -1 && value <= 255) {
++                qnx_priority = value;
++                return 0;
++            }
++            break;
++
+         case ZMQ_RCVTIMEO:
+             if (is_int && value >= -1) {
+                 rcvtimeo = value;
+@@ -1084,6 +1092,13 @@ int zmq::options_t::getsockopt (int option_,
+             }
+             break;
+ 
++        case ZMQ_QNX_PRIORITY:
++            if (is_int) {
++                *value = qnx_priority;
++                return 0;
++            }
++            break;
++
+         case ZMQ_RCVTIMEO:
+             if (is_int) {
+                 *value = rcvtimeo;
+diff --git a/src/options.hpp b/src/options.hpp
+index fc06cbc..8daf351 100644
+--- a/src/options.hpp
++++ b/src/options.hpp
+@@ -66,6 +66,12 @@ struct options_t
+     // packet sent.
+     int multicast_maxtpdu;
+ 
++    //  Priority of the qnx:// transport's engine reader thread.
++    //  -1 (the default) leaves the thread at the priority it
++    //  inherits; 1-255 requests that QNX priority. Only used by the
++    //  qnx:// transport.
++    int qnx_priority;
++
+     // SO_SNDBUF and SO_RCVBUF to be passed to underlying transport sockets.
+     int sndbuf;
+     int rcvbuf;
+diff --git a/src/session_base.cpp b/src/session_base.cpp
+index 5a81b07..c0f55eb 100644
+--- a/src/session_base.cpp
++++ b/src/session_base.cpp
+@@ -18,6 +18,9 @@
+ #include "address.hpp"
+ #include "norm_engine.hpp"
+ #include "udp_engine.hpp"
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++#include "qnx_connecter.hpp"
++#endif
+ 
+ #include "ctx.hpp"
+ #include "req.hpp"
+@@ -629,6 +632,12 @@ void zmq::session_base_t::start_connecting (bool wait_)
+           vmci_connecter_t (io_thread, this, options, _addr, wait_);
+     }
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++    else if (_addr->protocol == protocol_name::qnx) {
++        connecter = new (std::nothrow)
++          qnx_connecter_t (io_thread, this, options, _addr, wait_);
++    }
++#endif
+ #if defined ZMQ_HAVE_WS
+     else if (_addr->protocol == protocol_name::ws) {
+         connecter = new (std::nothrow) ws_connecter_t (
+diff --git a/src/socket_base.cpp b/src/socket_base.cpp
+index 5a9adcd..f0af555 100644
+--- a/src/socket_base.cpp
++++ b/src/socket_base.cpp
+@@ -53,6 +53,10 @@
+ #include "vmci_address.hpp"
+ #include "vmci_listener.hpp"
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++#include "qnx_address.hpp"
++#include "qnx_listener.hpp"
++#endif
+ 
+ #ifdef ZMQ_HAVE_OPENPGM
+ #include "pgm_socket.hpp"
+@@ -342,6 +346,9 @@ int zmq::socket_base_t::check_protocol (const std::string &protocol_) const
+ #endif
+ #if defined ZMQ_HAVE_VMCI
+         && protocol_ != protocol_name::vmci
++#endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++        && protocol_ != protocol_name::qnx
+ #endif
+         && protocol_ != protocol_name::udp) {
+         errno = EPROTONOSUPPORT;
+@@ -741,6 +748,27 @@ int zmq::socket_base_t::bind (const char *endpoint_uri_)
+         return 0;
+     }
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++    if (protocol == protocol_name::qnx) {
++        qnx_listener_t *listener =
++          new (std::nothrow) qnx_listener_t (io_thread, this, options);
++        alloc_assert (listener);
++        int rc = listener->set_local_address (address.c_str ());
++        if (rc != 0) {
++            LIBZMQ_DELETE (listener);
++            event_bind_failed (make_unconnected_bind_endpoint_pair (address),
++                               zmq_errno ());
++            return -1;
++        }
++
++        listener->get_local_address (_last_endpoint);
++
++        add_endpoint (make_unconnected_bind_endpoint_pair (_last_endpoint),
++                      static_cast<own_t *> (listener), NULL);
++        options.connected = true;
++        return 0;
++    }
++#endif
+ 
+     zmq_assert (false);
+     return -1;
+@@ -1040,6 +1068,17 @@ int zmq::socket_base_t::connect_internal (const char *endpoint_uri_)
+         }
+     }
+ #endif
++#if defined ZMQ_HAVE_QNX_TRANSPORT
++    else if (protocol == protocol_name::qnx) {
++        paddr->resolved.qnx_addr = new (std::nothrow) qnx_address_t ();
++        alloc_assert (paddr->resolved.qnx_addr);
++        int rc = paddr->resolved.qnx_addr->resolve (address.c_str ());
++        if (rc != 0) {
++            LIBZMQ_DELETE (paddr);
++            return -1;
++        }
++    }
++#endif
+ 
+     //  Create session.
+     session_base_t *session =
