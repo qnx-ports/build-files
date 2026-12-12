@@ -1,0 +1,2 @@
+# hal/CMakeLists.txt upstream uses CRLF line endings; keep the patches byte exact
+patches/*.patch -text

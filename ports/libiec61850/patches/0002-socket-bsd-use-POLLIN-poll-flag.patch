@@ -1,0 +1,26 @@
+From e194724a277784bfabeabbec3aa5552391130f07 Mon Sep 17 00:00:00 2001
+From: jenzylove <jennifereze12@gmail.com>
+Date: Sat, 12 Dec 2026 12:00:00 +0000
+Subject: [PATCH 2/5] socket/bsd: use POLLIN, not POLL_IN, as the poll event
+
+POLL_IN is a si_code value for SIGPOLL from signal.h, not a poll(2)
+event flag. It works on Linux and FreeBSD only because both define it
+as 1, the same value as POLLIN. QNX does not define it there, so the
+build fails. The poll flag is POLLIN on every platform.
+---
+ hal/socket/bsd/socket_bsd.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/hal/socket/bsd/socket_bsd.c b/hal/socket/bsd/socket_bsd.c
+index 009b7704..885d7471 100644
+--- a/hal/socket/bsd/socket_bsd.c
++++ b/hal/socket/bsd/socket_bsd.c
+@@ -146,7 +146,7 @@ Handleset_waitReady(HandleSet self, unsigned int timeoutMs)
+                 if (sock)
+                 {
+                     self->fds[i].fd = sock->fd;
+-                    self->fds[i].events = POLL_IN;
++                    self->fds[i].events = POLLIN;
+                 }
+             }
+         }

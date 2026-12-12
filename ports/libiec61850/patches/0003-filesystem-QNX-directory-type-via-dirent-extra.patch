@@ -1,0 +1,54 @@
+From 9fcac4f15b32ef4c6063b8917b99fb3761442166 Mon Sep 17 00:00:00 2001
+From: jenzylove <jennifereze12@gmail.com>
+Date: Sat, 12 Dec 2026 12:00:00 +0000
+Subject: [PATCH 3/5] filesystem: read the directory flag on QNX from the
+ dirent stat record
+
+QNX struct dirent has no d_type. Ask the filesystem to attach a stat
+record to each entry with dircntl(D_FLAG_STAT) when the directory is
+opened, and read st_mode from the dirent_extra records. This costs no
+extra system call per entry.
+---
+ hal/filesystem/linux/file_provider_linux.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/hal/filesystem/linux/file_provider_linux.c b/hal/filesystem/linux/file_provider_linux.c
+index d37a7db1..ddb9f4a4 100644
+--- a/hal/filesystem/linux/file_provider_linux.c
++++ b/hal/filesystem/linux/file_provider_linux.c
+@@ -110,6 +110,12 @@ FileSystem_openDirectory(char* directoryName)
+ {
+     DIR* dirHandle = opendir(directoryName);
+ 
++#if defined(__QNX__)
++    /* ask the QNX filesystem to attach a stat record to every entry */
++    if (dirHandle)
++        dircntl(dirHandle, D_SETFLAG, dircntl(dirHandle, D_GETFLAG) | D_FLAG_STAT);
++#endif
++
+     DirectoryHandle handle = NULL;
+ 
+     if (dirHandle != NULL) {
+@@ -132,10 +138,22 @@ FileSystem_readDirectory(DirectoryHandle directory, bool* isDirectory)
+             return FileSystem_readDirectory(directory, isDirectory);
+         else {
+             if (isDirectory != NULL) {
++#if defined(__QNX__)
++                /* QNX dirent has no d_type: read the attached stat record */
++                struct dirent_extra* extra;
++                *isDirectory = false;
++                for (extra = _DEXTRA_FIRST(dir); _DEXTRA_VALID(extra, dir); extra = _DEXTRA_NEXT(extra)) {
++                    if (extra->d_type == _DTYPE_STAT || extra->d_type == _DTYPE_LSTAT) {
++                        *isDirectory = S_ISDIR(((struct dirent_extra_stat*) extra)->d_stat.st_mode) ? true : false;
++                        break;
++                    }
++                }
++#else
+                 if (dir->d_type == DT_DIR)
+                     *isDirectory = true;
+                 else
+                     *isDirectory = false;
++#endif
+             }
+ 
+             return dir->d_name;
