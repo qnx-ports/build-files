@@ -1,0 +1,52 @@
+name: libiec61850
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/libiec61850.yml"
+      - "ports/libiec61850/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/libiec61850.yml"
+      - "ports/libiec61850/**"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        qnx_env: ["800"]
+    name: Build for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'libiec61850')))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Checkout libiec61850
+        uses: actions/checkout@v4
+        with:
+          repository: mz-automation/libiec61850
+          ref: v1.6.2.1
+          path: libiec61850
+
+      - name: Build libiec61850
+        shell: bash
+        run: |
+          source ~/qnx/${{ matrix.qnx_env }}/qnxsdp-env.sh
+          (cd libiec61850 && git apply ../build-files/ports/libiec61850/patches/*.patch)
+          make -C build-files/ports/libiec61850 install
