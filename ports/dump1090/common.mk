@@ -22,7 +22,7 @@ ALL_DEPENDENCIES = $(NAME)_all
 
 # QNX flags
 CFLAGS += -D_QNX_SOURCE -DQNX=1 -I$(QNX_TARGET)/$(PREFIX)/include  -I$(INSTALL_ROOT)/$(PREFIX)/include
-LDFLAGS += -lrtlsdr -lm -lsocket
+LDFLAGS += -L$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib -lrtlsdr -lm -lsocket
 
 include $(MKFILES_ROOT)/qtargets.mk
 
@@ -37,8 +37,9 @@ $(NAME)_all:
 		LDLIBS="$(LDFLAGS)"
 
 install:
+	mkdir -p $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/bin
 	install build/$(NAME) \
-	        $(INSTALL_ROOT)/$(CPUVARDIR)/usr/bin/
+	        $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/bin/
 check:
 	@echo "No tests for dump1090"
 
