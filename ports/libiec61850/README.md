@@ -24,6 +24,7 @@ The upstream source is patched before building. The patches are in `patches/`:
 | `0003-filesystem-QNX-directory-type-via-dirent-extra.patch` | Reads the directory flag from the `dirent_extra` stat record (`dircntl(D_FLAG_STAT)`), since QNX `struct dirent` has no `d_type` |
 | `0004-ethernet-bsd-cloning-bpf-device-VLAN-aware-filter-fixes.patch` | Opens the cloning `/dev/bpf`, sets non blocking mode with `fcntl` correctly, accepts VLAN tagged GOOSE and SV frames in the BPF filter, and fixes the byte order of the destination address filter |
 | `0005-ethernet-bsd-larger-BPF-buffer-and-drop-counters.patch` | Requests a 512 KiB BPF buffer so a 4000 frames per second SV stream is not dropped, and adds `Ethernet_getStatistics()` to read the BPF receive and drop counters |
+| `0006-examples-never-pass-NULL-to-printf-s.patch` | Example servers print strings the stack can hand them as NULL; glibc prints `(null)`, the QNX C library faults. Four example servers crashed on their first client request in testing. The patch changes five example files to print `-` instead (no library change) |
 
 Patches 0002 and 0004 fix bugs that affect every BSD style platform, not only
 QNX. They are reported upstream in
