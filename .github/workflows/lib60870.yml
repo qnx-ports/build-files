@@ -1,0 +1,43 @@
+name: lib60870
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/lib60870.yml"
+      - "ports/lib60870/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/lib60870.yml"
+      - "ports/lib60870/**"
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        qnx_env: ["800"]
+    name: Build for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'lib60870')))
+    steps:
+      - name: Check out build files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Build lib60870
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          make -C build-files/ports/lib60870 CPULIST="x86_64 aarch64" install

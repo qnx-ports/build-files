@@ -1,0 +1,13 @@
+diff --git a/lib60870-C/src/hal/socket/bsd/socket_bsd.c b/lib60870-C/src/hal/socket/bsd/socket_bsd.c
+index 009b770..885d747 100644
+--- a/lib60870-C/src/hal/socket/bsd/socket_bsd.c
++++ b/lib60870-C/src/hal/socket/bsd/socket_bsd.c
+@@ -146,7 +146,7 @@ Handleset_waitReady(HandleSet self, unsigned int timeoutMs)
+                 if (sock)
+                 {
+                     self->fds[i].fd = sock->fd;
+-                    self->fds[i].events = POLL_IN;
++                    self->fds[i].events = POLLIN;
+                 }
+             }
+         }
