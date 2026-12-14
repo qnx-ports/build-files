@@ -1,0 +1,15 @@
+diff --git a/dcmnet/apps/storescp.cc b/dcmnet/apps/storescp.cc
+--- a/dcmnet/apps/storescp.cc
++++ b/dcmnet/apps/storescp.cc
+@@ -1038,7 +1038,10 @@
+   // register signal handler
+   struct sigaction sa;
+   sigemptyset(&sa.sa_mask);
+-  sa.sa_flags = SA_NOCLDSTOP | SA_RESTART;
++  sa.sa_flags = SA_NOCLDSTOP;
++#ifdef SA_RESTART
++  sa.sa_flags |= SA_RESTART;
++#endif
+   sa.sa_handler = sigChildHandler;
+   sigaction(SIGCHLD, &sa, NULL);
+ #endif

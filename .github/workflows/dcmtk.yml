@@ -1,0 +1,43 @@
+name: dcmtk
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/dcmtk.yml"
+      - "ports/dcmtk/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/dcmtk.yml"
+      - "ports/dcmtk/**"
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        qnx_env: ["800"]
+    name: Build for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'dcmtk')))
+    steps:
+      - name: Check out build files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Build dcmtk
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          make -C build-files/ports/dcmtk CPULIST="x86_64 aarch64" install
