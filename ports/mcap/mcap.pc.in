@@ -1,0 +1,11 @@
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: mcap
+Description: Foxglove MCAP C++ library ported to QNX OS 8.0
+URL: https://github.com/foxglove/mcap
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}@MCAP_PC_CFLAGS@
+Libs:@MCAP_PC_LIBS@
