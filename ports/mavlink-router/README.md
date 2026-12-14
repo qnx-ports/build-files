@@ -103,5 +103,6 @@ export LD_LIBRARY_PATH="$PWD:$LD_LIBRARY_PATH"
 ./eventloop_test
 ```
 
-They need the same libraries as `mavlink-routerd` (see above). Each one prints
-its tests as they run and exits with 0 when all of them pass.
+They need the same libraries as `mavlink-routerd` (see above), and
+googletest's libraries need `libregex.so.1` too (in `$QNX_TARGET/<cpu>/lib`).
+Each one prints its tests as they run and exits with 0 when all of them pass.
