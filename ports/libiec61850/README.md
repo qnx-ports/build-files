@@ -26,10 +26,23 @@ The upstream source is patched before building. The patches are in `patches/`:
 | `0005-ethernet-bsd-larger-BPF-buffer-and-drop-counters.patch` | Requests a 512 KiB BPF buffer so a 4000 frames per second SV stream is not dropped, and adds `Ethernet_getStatistics()` to read the BPF receive and drop counters |
 | `0006-examples-never-pass-NULL-to-printf-s.patch` | Example servers print strings the stack can hand them as NULL; glibc prints `(null)`, the QNX C library faults. Four example servers crashed on their first client request in testing. The patch changes five example files to print `-` instead (no library change) |
 | `0007-sntp-compare-the-host-part-of-the-reply-source.patch` | The SNTP client compared the reply's source, reported as `host:port` on every platform, with the bare server address, so it ignored every reply and never synchronized. The patch compares only the host part. With it, `sntp_example` synchronizes against a QNX `ntpd` |
+| `0008-goose-decode-the-VLAN-priority-and-VLAN-ID-correctly.patch` | The GOOSE receiver decoded the 802.1Q tag with `& 0xF8 >> 5`, which is `& 7` by C precedence, so it reported the wrong priority, and its VLAN ID mask dropped bit 11. The patch decodes priority as bits 15-13 and the VLAN ID as bits 11-0 |
+| `0009-goose-refuse-a-GOOSE-frame-with-an-empty-APDU.patch` | A GOOSE frame with a Length of 8 (an empty APDU) passed the size check, and the receiver read one byte past the end of the frame (found by fuzzing under AddressSanitizer). The patch refuses an empty APDU |
+| `0010-ethernet-bsd-check-ifa_addr-for-NULL-before-using-it.patch` | `Ethernet_getInterfaceMACAddress()` read `ifa_addr->sa_family` before checking `ifa_addr` for NULL. The patch checks first |
 
 Patches 0002 and 0004 fix bugs that affect every BSD style platform, not only
 QNX, and patch 0007 fixes one that affects every platform. They are reported upstream in
 [mz-automation/libiec61850#634](https://github.com/mz-automation/libiec61850/issues/634).
+
+Patches 0008, 0009 and 0010 come from
+[ayaanabbasraza5/qnx-iec61850](https://github.com/ayaanabbasraza5/qnx-iec61850).
+Patches 0008 and 0009 fix bugs that affect every platform, and 0010 fixes one
+that affects every platform using the BSD Ethernet layer. The VLAN bug fixed by
+0008 is reported upstream in
+[mz-automation/libiec61850#636](https://github.com/mz-automation/libiec61850/issues/636).
+The empty APDU read fixed by 0009 is already fixed on upstream's `v1.6_develop`
+branch (commit `fefa708`) but not in the `v1.6.2.1` release, so 0009 can be
+dropped when the port moves to a release that contains that commit.
 
 # Compile the port for QNX in a Docker container
 
