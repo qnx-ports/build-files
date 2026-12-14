@@ -68,11 +68,40 @@ or with a configuration file (`mavlink-routerd -c <file>`), as described in
 mavlink-router's README.
 
 # Tests
-The tests (`mainloop_test`, `endpoints_test`, `eventloop_test`) are built
-when Meson finds googletest through pkg-config: build and install
-`ports/googletest` first, into the same `INSTALL_ROOT`. They are left in
-`build-files/ports/mavlink-router/nto-x86_64-o/build/src` (or
-`nto-aarch64-le/build/src`); copy them to the
-target together with `libgtest.so*` and `libgtest_main.so*`, and run each one.
+The test programs (`mainloop_test`, `endpoints_test`, `eventloop_test`) are
+built with the port when Meson finds googletest through pkg-config. Build and
+install `ports/googletest` first, into the same install root as above, then
+build mavlink-router (again):
+```bash
+cd ~/qnx_workspace
+git clone https://github.com/qnx-ports/googletest.git
 
-The results on QNX 8.0 x86_64 are in `tests.result`.
+# If compiling for 800
+touch build-files/ports/googletest/nto-arm-le-v7/Makefile.dnm
+
+make -C build-files/ports/googletest install -j4
+QNX_PROJECT_ROOT="$(pwd)/mavlink-router" JLEVEL=4 make -C build-files/ports/mavlink-router install
+```
+
+The test programs are not installed: they stay in
+`build-files/ports/mavlink-router/nto-x86_64-o/build/src`
+(`nto-aarch64-le/build/src` for aarch64le). Copy them to the target together
+with googletest's libraries:
+```bash
+ssh $TARGET_USER@$TARGET_IP_ADDRESS "mkdir -p ~/mavlink-router-tests"
+scp build-files/ports/mavlink-router/nto-x86_64-o/build/src/*_test \
+    ~/qnx800/target/qnx/x86_64/usr/local/lib/libgtest*.so* \
+    $TARGET_USER@$TARGET_IP_ADDRESS:~/mavlink-router-tests
+```
+
+Then run each one on the target:
+```bash
+cd ~/mavlink-router-tests
+export LD_LIBRARY_PATH="$PWD:$LD_LIBRARY_PATH"
+./mainloop_test
+./endpoints_test
+./eventloop_test
+```
+
+They need the same libraries as `mavlink-routerd` (see above). Each one prints
+its tests as they run and exits with 0 when all of them pass.
