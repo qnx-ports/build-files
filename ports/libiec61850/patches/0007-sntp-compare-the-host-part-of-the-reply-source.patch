@@ -1,0 +1,36 @@
+From 6d3c1f0a00000000000000000000000000000007 Mon Sep 17 00:00:00 2001
+From: jenzylove <jennifereze12@gmail.com>
+Date: Mon, 14 Dec 2026 12:00:00 +0000
+Subject: [PATCH 7/7] sntp: compare the host part of the reply's source address
+
+UdpSocket_receiveFrom reports the sender as "host:port" on every HAL,
+while SNTPClient compares it with the bare server address it was given.
+The comparison never matches, so the client ignores every reply and
+never synchronizes, on any platform. Compare only the host part, and
+require the ":" right after it so 10.0.0.1 does not match 10.0.0.10.
+
+Reported upstream in mz-automation/libiec61850#634.
+---
+ src/sntp/sntp_client.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/sntp/sntp_client.c b/src/sntp/sntp_client.c
+index 5fb2982..a1df8ad 100644
+--- a/src/sntp/sntp_client.c
++++ b/src/sntp/sntp_client.c
+@@ -555,8 +555,11 @@ SNTPClient_handleIncomingMessage(SNTPClient self)
+ 
+         if (self->serverAddr)
+         {
+-            /* Check if the response comes from the expected server */
+-            if (strcmp(ipAddress, self->serverAddr) != 0)
++            /* Check if the response comes from the expected server. UdpSocket_receiveFrom
++             * reports the source as "host:port" on every HAL, so compare the host part. */
++            size_t hostLen = strlen(self->serverAddr);
++
++            if ((strncmp(ipAddress, self->serverAddr, hostLen) != 0) || (ipAddress[hostLen] != ':'))
+             {
+                 if (SNTP_DEBUG)
+                     printf("SNTP: ignoring response from unexpected source %s (expected %s)\n", ipAddress,
+-- 
+2.43.0
