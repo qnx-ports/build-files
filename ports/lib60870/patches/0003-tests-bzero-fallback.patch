@@ -1,0 +1,13 @@
+diff --git a/lib60870-C/tests/all_tests.c b/lib60870-C/tests/all_tests.c
+index bd097e8..9c21b93 100644
+--- a/lib60870-C/tests/all_tests.c
++++ b/lib60870-C/tests/all_tests.c
+@@ -13,7 +13,7 @@
+ #define CONFIG_CS104_SUPPORT_TLS 0
+ #endif
+ 
+-#if WIN32
++#if WIN32 || defined(__QNXNTO__)
+ #define bzero(b, len) (memset((b), '\0', (len)), (void)0)
+ #endif
+ 

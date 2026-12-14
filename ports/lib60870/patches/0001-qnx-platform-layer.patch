@@ -1,0 +1,32 @@
+diff --git a/lib60870-C/src/CMakeLists.txt b/lib60870-C/src/CMakeLists.txt
+index aa420ab..95dd320 100644
+--- a/lib60870-C/src/CMakeLists.txt
++++ b/lib60870-C/src/CMakeLists.txt
+@@ -87,7 +87,7 @@ set (library_SRCS
+     ${lib_common_SRCS}
+     ${lib_macos_SRCS}
+ )
+-ELSEIF(${CMAKE_SYSTEM_NAME} MATCHES "FreeBSD")
++ELSEIF(${CMAKE_SYSTEM_NAME} MATCHES "FreeBSD|QNX")
+ set (library_SRCS
+     ${lib_common_SRCS}
+     ${lib_bsd_SRCS}
+@@ -157,11 +157,18 @@ GENERATE_EXPORT_HEADER(lib60870-shared
+ add_library (lib60870 STATIC ${library_SRCS})
+ 
+ IF(UNIX)
++  IF(${CMAKE_SYSTEM_NAME} STREQUAL "QNX")
++    target_link_libraries (lib60870
++        -lsocket
++        -lm
++    )
++  ELSE()
+     target_link_libraries (lib60870
+         -lpthread
+         -lm
+         -lrt
+     )
++  ENDIF()
+ 
+   configure_file(
+     ${CMAKE_CURRENT_LIST_DIR}/lib60870.pc.in
