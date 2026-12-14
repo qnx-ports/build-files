@@ -1,0 +1,24 @@
+[constants]
+target_arch = 'CPU'
+target = 'nto' + target_arch
+qnx_host_dir = 'QSDP'
+qnx_install_dir = 'INSTALL_DIR'
+qnx_target_dir = 'QNX_TARGET_DIR'
+
+[host_machine]
+system = 'qnx'
+cpu_family = target_arch
+cpu = target_arch
+endian = 'little'
+
+[properties]
+# pkg-config settings: googletest, if installed (ports/googletest), for the tests
+pkg_config_libdir = [qnx_install_dir + '/lib/pkgconfig', qnx_target_dir + '/lib/pkgconfig']
+
+[binaries]
+c = [qnx_host_dir + '/usr/bin/' + target + '-gcc']
+cpp = [qnx_host_dir + '/usr/bin/' + target + '-g++']
+ar = qnx_host_dir + '/usr/bin/' + target + '-ar'
+strip = qnx_host_dir + '/usr/bin/' + target + '-strip'
+# Using the host pkg-config
+pkg-config = 'pkg-config'
