@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Syed Ayaan Abbas <301770210+ayaanabbasraza5@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 17:40:36 +0500
+Subject: [PATCH] ethernet/bsd: check ifa_addr for NULL before using it
+
+Ethernet_getInterfaceMACAddress() walks the getifaddrs() list with
+
+    if (strcmp(ifc->ifa_name, interfaceId) == 0 &&
+        ifc->ifa_addr->sa_family == AF_LINK && ifc->ifa_addr)
+
+The NULL check on ifa_addr comes after the dereference, so it cannot
+prevent the crash it is meant to prevent. getifaddrs() is allowed to
+return entries whose ifa_addr is NULL. Test ifa_addr before reading
+sa_family.
+
+This affects every platform that uses the BSD Ethernet layer.
+---
+ hal/ethernet/bsd/ethernet_bsd.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/hal/ethernet/bsd/ethernet_bsd.c b/hal/ethernet/bsd/ethernet_bsd.c
+index 26466a8..7212891 100644
+--- a/hal/ethernet/bsd/ethernet_bsd.c
++++ b/hal/ethernet/bsd/ethernet_bsd.c
+@@ -187,7 +187,7 @@ Ethernet_getInterfaceMACAddress(const char* interfaceId, uint8_t* addr)
+     while (ifc)
+     {
+         if (strcmp(ifc->ifa_name, interfaceId) == 0 &&
+-            ifc->ifa_addr->sa_family == AF_LINK && ifc->ifa_addr)
++            ifc->ifa_addr && ifc->ifa_addr->sa_family == AF_LINK)
+             break;
+         ifc = ifc->ifa_next;
+     }
+-- 
+2.43.0
+

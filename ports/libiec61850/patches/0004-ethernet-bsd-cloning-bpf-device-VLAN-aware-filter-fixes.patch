@@ -1,0 +1,154 @@
+From 04a52257ebc3c99b62333877a8ead7838c16a0ad Mon Sep 17 00:00:00 2001
+From: jenzylove <jennifereze12@gmail.com>
+Date: Sat, 12 Dec 2026 12:00:00 +0000
+Subject: [PATCH 4/5] ethernet/bsd: cloning BPF device, VLAN aware filter,
+ fcntl and address fixes
+
+Four fixes in the BSD Ethernet layer. They affect every BSD style
+stack, not only QNX io-sock.
+
+1. Open the cloning /dev/bpf first. QNX 8.0 and current FreeBSD
+   provide one cloning node instead of /dev/bpf0 to /dev/bpf98, so
+   Ethernet_createSocket failed with "Error opening BPF file handle!".
+   The numbered nodes stay as a fallback.
+
+2. Set non blocking mode with fcntl(F_GETFL) and fcntl(F_SETFL, flags).
+   The old code read the flags with ioctl and passed a pointer to them
+   as the F_SETFL argument.
+
+3. Accept the EtherType directly or behind an IEEE 802.1Q tag. GOOSE
+   and Sampled Values frames are normally VLAN tagged. Linux moves the
+   tag into packet metadata before the packet socket sees the frame,
+   but BPF on BSD stacks sees the tag at offset 12, so every tagged
+   GOOSE frame was dropped by the filter. bf_len now follows the size
+   of the program instead of being hard coded.
+
+4. Build the destination address constants from the address bytes in
+   network order. The old code copied bytes of the pointer &addr, and
+   in host byte order, while BPF loads packet words big endian.
+---
+ hal/ethernet/bsd/ethernet_bsd.c | 81 +++++++++++++--------------------
+ 1 file changed, 32 insertions(+), 49 deletions(-)
+
+diff --git a/hal/ethernet/bsd/ethernet_bsd.c b/hal/ethernet/bsd/ethernet_bsd.c
+index bbbb0418..64f221bf 100644
+--- a/hal/ethernet/bsd/ethernet_bsd.c
++++ b/hal/ethernet/bsd/ethernet_bsd.c
+@@ -131,8 +131,9 @@ setBpfEthernetAddressFilter(EthernetSocket self, uint8_t *addr)
+         self->bpfProgram.bf_insns[0].k = 1;
+ 
+         /* Copy the address into the filter code. */
+-        memcpy((void *)&self->bpfProgram.bf_insns[3].k, &addr[2], 4);
+-        memcpy((void *)&self->bpfProgram.bf_insns[5].k, &addr, 2);
++        self->bpfProgram.bf_insns[3].k = ((uint32_t) addr[2] << 24) | ((uint32_t) addr[3] << 16) |
++                                         ((uint32_t) addr[4] << 8) | (uint32_t) addr[5];
++        self->bpfProgram.bf_insns[5].k = ((uint32_t) addr[0] << 8) | (uint32_t) addr[1];
+ 
+         return activateBpdFilter(self);
+     }
+@@ -155,6 +156,7 @@ setBpfEthertypeFilter(EthernetSocket self, uint16_t etherType)
+ 
+         /* Set protocol. */
+         self->bpfProgram.bf_insns[9].k = etherType;
++        self->bpfProgram.bf_insns[12].k = etherType;
+ 
+         return activateBpdFilter(self);
+     }
+@@ -214,47 +216,27 @@ Ethernet_createSocket(const char* interfaceId, uint8_t* destAddress)
+     int optval;
+     struct bpf_insn destAddrFiltCode[] =
+     {
+-        /* Load 0 into accumulator. Change to 1 to enable ethernet address filter. */
+-        {0x00, 0, 0, 0x00000000},   /* A0:  ld #0 */
+-        {0x15, 4, 0, 0x00000000},   /*      jeq #0, P0, A1 */
+-
+-        /* Load 4 bytes starting at offest 2 into the accu and compare it with 4 bytes of the destination address. */
+-        {0x20, 0, 0, 0x00000002},   /* A1:  ld [2] */
+-        {0x15, 0, 7, 0x00000000},   /*      jeq #0, A2, KO */
+-
+-        /* Load 2 bytes starting at offest 0 into the accu and compare it with 2 bytes of the destination address. */
+-        {0x28, 0, 0, 0x00000000},   /* A2:  ldh [0] */
+-        {0x15, 0, 5, 0x00000000},   /*      jeq #0, P0, KO */
+-
+-        /* Load 0 into accumulator. Change to 1 to enable ethernet protocol filter. */
+-        {0x00, 0, 0, 0x00000000},   /* P0:  ld #0 */
+-        {0x15, 2, 0, 0x00000000},   /*      jeq #0, OK, P1 */
+-
+-        /* Load 2 bytes starting at offset 12 into the accu and compare it with the given ethertype. */
+-        {0x28, 0, 0, 0x0000000c},   /* P1:  ldh [12] */
+-        {0x15, 0, 1, 0x00000000},   /*      jeq #0, OK, KO */
+-
+-        /* Accept packet. */
+-        {0x6, 0, 0, 0x0000ffff},    /* OK:  ret #65535 */
+-
+-        /* Drop packet. */
+-        {0x6, 0, 0, 0x00000000}     /* KO:  ret #0 */
+-
+-        /* The whole BPF VM assembler program compiled with bpfc into the machine code above:
+-         *
+-         * A0: ld #0
+-         *     jeq #0, P0, A1
+-         * A1: ld [2]
+-         *     jeq #0, A2, KO
+-         * A2: ldh [0]
+-         *     jeq #0, P0, KO
+-         * P0: ld #0
+-         *     jeq #0, OK, P1
+-         * P1: ldh [12]
+-         *     jeq #0, OK, KO
+-         * OK: ret #65535
+-         * KO: ret #0
+-         */
++        /* Destination address filter, enabled by setting insn 0 to 1. The
++         * address is compared as big endian words, as BPF loads them. */
++        {0x00, 0, 0, 0x00000000},   /*  0 A0: ld #0                     */
++        {0x15, 4, 0, 0x00000000},   /*  1     jeq #0, P0, A1            */
++        {0x20, 0, 0, 0x00000002},   /*  2 A1: ld [2]                    */
++        {0x15, 0, 10, 0x00000000},  /*  3     jeq #addr[2..5], A2, KO   */
++        {0x28, 0, 0, 0x00000000},   /*  4 A2: ldh [0]                   */
++        {0x15, 0, 8, 0x00000000},   /*  5     jeq #addr[0..1], P0, KO   */
++
++        /* Ethertype filter, enabled by setting insn 6 to 1. Accepts the
++         * ethertype directly or behind an IEEE 802.1Q VLAN tag, since
++         * GOOSE and SV frames are normally VLAN tagged and BPF sees the tag. */
++        {0x00, 0, 0, 0x00000000},   /*  6 P0: ld #0                     */
++        {0x15, 5, 0, 0x00000000},   /*  7     jeq #0, OK, P1            */
++        {0x28, 0, 0, 0x0000000c},   /*  8 P1: ldh [12]                  */
++        {0x15, 3, 0, 0x00000000},   /*  9     jeq #etype, OK, V0        */
++        {0x15, 0, 3, 0x00008100},   /* 10 V0: jeq #0x8100, V1, KO       */
++        {0x28, 0, 0, 0x00000010},   /* 11 V1: ldh [16]                  */
++        {0x15, 0, 1, 0x00000000},   /* 12     jeq #etype, OK, KO        */
++        {0x06, 0, 0, 0x0000ffff},   /* 13 OK: ret #65535                */
++        {0x06, 0, 0, 0x00000000}    /* 14 KO: ret #0                    */
+     };
+ 
+     EthernetSocket self = GLOBAL_CALLOC(1, sizeof(struct sEthernetSocket));
+@@ -272,11 +254,12 @@ Ethernet_createSocket(const char* interfaceId, uint8_t* destAddress)
+         return NULL;
+     }
+     memcpy(self->bpfProgram.bf_insns, &destAddrFiltCode, sizeof(destAddrFiltCode));
+-    self->bpfProgram.bf_len = 12;
++    self->bpfProgram.bf_len = sizeof(destAddrFiltCode) / sizeof(destAddrFiltCode[0]);
+ 
+-    /* Find the first unused BPF device node. */
+-    self->bpf = -1;
+-    for (i = 0; i < 99; ++i)
++    /* Prefer the cloning device (QNX io-sock, current FreeBSD), then
++     * fall back to the first unused numbered BPF device node. */
++    self->bpf = open("/dev/bpf", O_RDWR);
++    for (i = 0; (self->bpf == -1) && (i < 99); ++i)
+     {
+         sprintf(bpfFileStringBuffer, "/dev/bpf%i", i);
+         self->bpf = open(bpfFileStringBuffer, O_RDWR);
+@@ -294,9 +277,9 @@ Ethernet_createSocket(const char* interfaceId, uint8_t* destAddress)
+     }
+ 
+     /* Activate non-blocking operation. */
+-    optval = ioctl(self->bpf, F_GETFL);
++    optval = fcntl(self->bpf, F_GETFL);
+     optval |= O_NONBLOCK;
+-    if (fcntl(self->bpf, F_SETFL, &optval) == -1)
++    if (fcntl(self->bpf, F_SETFL, optval) == -1)
+     {
+         printf("Unable to change to non-blocking mode!\n");
+         GLOBAL_FREEMEM(self->bpfProgram.bf_insns);

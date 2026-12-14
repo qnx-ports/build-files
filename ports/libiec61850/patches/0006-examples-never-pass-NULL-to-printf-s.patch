@@ -1,0 +1,202 @@
+From 6d3c1f0a00000000000000000000000000000006 Mon Sep 17 00:00:00 2001
+From: jenzylove <jennifereze12@gmail.com>
+Date: Sun, 13 Dec 2026 12:00:00 +0000
+Subject: [PATCH 6/6] examples: never pass NULL to printf %s
+
+Five server examples print strings the stack may hand them as NULL:
+the RCB parameter name when a client reads a whole report control
+block, the file names of a file directory request, the object name of
+a list objects request, and the functional constraint string when a
+whole logical node is read (FunctionalConstraint_toString returns NULL
+for no FC).
+
+printf("%s", NULL) is undefined behaviour. glibc prints "(null)", so
+on Linux the examples look fine. The QNX C library dereferences the
+pointer and the server dies with SIGSEGV on the first such request:
+server_example_basic_io on the first report from client_example1,
+server_example_files on the first file directory request,
+server_example_access_control and server_example_sg on the first read.
+
+Print "-" for a NULL string. No change to the library.
+---
+  .../server_example_access_control.c                       | 15 +++++++++++----
+  .../server_example_basic_io/server_example_basic_io.c     |  9 ++++++++-
+  examples/server_example_files/server_example_files.c      |  9 ++++++++-
+  examples/server_example_logging/server_example_logging.c  | 13 ++++++++++---
+  .../server_example_setting_groups/server_example_sg.c     | 11 +++++++++--
+  5 files changed, 46 insertions(+), 11 deletions(-)
+
+diff --git a/examples/server_example_access_control/server_example_access_control.c b/examples/server_example_access_control/server_example_access_control.c
+index 58554d0..65ad5fd 100644
+--- a/examples/server_example_access_control/server_example_access_control.c
++++ b/examples/server_example_access_control/server_example_access_control.c
+@@ -23,6 +23,13 @@ sigint_handler(int signalId)
+     running = 0;
+ }
+ 
++/* printf("%s", NULL) is undefined: glibc prints "(null)", other C libraries (QNX) fault */
++static const char*
++orDash(const char* s)
++{
++    return s ? s : "-";
++}
++
+ static const char*
+ ACSIClassToStr(ACSIClass acsiClass)
+ {
+@@ -112,7 +119,7 @@ connectionHandler (IedServer self, ClientConnection connection, bool connected,
+ static bool
+ controlBlockAccessHandler(void* parameter, ClientConnection connection, ACSIClass acsiClass, LogicalDevice* ld, LogicalNode* ln, const char* objectName, const char* subObjectName, IedServer_ControlBlockAccessType accessType)
+ {
+-    printf("%s %s access %s/%s.%s.%s\n", ACSIClassToStr(acsiClass), accessType == IEC61850_CB_ACCESS_TYPE_WRITE ? "write" : "read", ld->name, ln->name, objectName, subObjectName);
++    printf("%s %s access %s/%s.%s.%s\n", ACSIClassToStr(acsiClass), accessType == IEC61850_CB_ACCESS_TYPE_WRITE ? "write" : "read", ld->name, ln->name, orDash(objectName), orDash(subObjectName));
+ 
+     return false;
+     /* allow only read access to LCBs */
+@@ -140,7 +147,7 @@ rcbEventHandler(void* parameter, ReportControlBlock* rcb, ClientConnection conne
+ {
+     if ((event == RCB_EVENT_SET_PARAMETER) || (event == RCB_EVENT_GET_PARAMETER)) {
+         printf("RCB: %s event: %i\n", ReportControlBlock_getName(rcb), event);
+-        printf("  param:  %s\n", parameterName);
++        printf("  param:  %s\n", orDash(parameterName));
+         printf("  result: %i\n", serviceError);
+     }
+ 
+@@ -187,9 +194,9 @@ static bool
+ listObjectsAccessHandler(void* parameter, ClientConnection connection, ACSIClass acsiClass, LogicalDevice* ld, LogicalNode* ln, const char* objectName, const char* subObjectName, FunctionalConstraint fc)
+ {
+     if (subObjectName)
+-        printf("list objects access[2] to %s/%s.%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", objectName, subObjectName, ACSIClassToStr(acsiClass), acsiClass, FunctionalConstraint_toString(fc));
++        printf("list objects access[2] to %s/%s.%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", orDash(objectName), subObjectName, ACSIClassToStr(acsiClass), acsiClass, orDash(FunctionalConstraint_toString(fc)));
+     else
+-        printf("list objects access[2] to %s/%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", objectName, ACSIClassToStr(acsiClass), acsiClass, FunctionalConstraint_toString(fc));
++        printf("list objects access[2] to %s/%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", orDash(objectName), ACSIClassToStr(acsiClass), acsiClass, orDash(FunctionalConstraint_toString(fc)));
+ 
+     // if (acsiClass == ACSI_CLASS_BRCB) {
+     //     return true;
+diff --git a/examples/server_example_basic_io/server_example_basic_io.c b/examples/server_example_basic_io/server_example_basic_io.c
+index 850a2d9..ed58cb4 100644
+--- a/examples/server_example_basic_io/server_example_basic_io.c
++++ b/examples/server_example_basic_io/server_example_basic_io.c
+@@ -24,6 +24,13 @@ sigint_handler(int signalId)
+     running = 0;
+ }
+ 
++/* printf("%s", NULL) is undefined: glibc prints "(null)", other C libraries (QNX) fault */
++static const char*
++orDash(const char* s)
++{
++    return s ? s : "-";
++}
++
+ static ControlHandlerResult
+ controlHandlerForBinaryOutput(ControlAction action, void* parameter, MmsValue* value, bool test)
+ {
+@@ -82,7 +89,7 @@ rcbEventHandler(void* parameter, ReportControlBlock* rcb, ClientConnection conne
+ 
+     if ((event == RCB_EVENT_SET_PARAMETER) || (event == RCB_EVENT_GET_PARAMETER))
+     {
+-        printf("  param:  %s\n", parameterName);
++        printf("  param:  %s\n", orDash(parameterName));
+         printf("  result: %i\n", serviceError);
+     }
+ 
+diff --git a/examples/server_example_files/server_example_files.c b/examples/server_example_files/server_example_files.c
+index a8f0c7e..f5b9e94 100644
+--- a/examples/server_example_files/server_example_files.c
++++ b/examples/server_example_files/server_example_files.c
+@@ -23,6 +23,13 @@ sigint_handler(int signalId)
+     running = 0;
+ }
+ 
++/* printf("%s", NULL) is undefined: glibc prints "(null)", other C libraries (QNX) fault */
++static const char*
++orDash(const char* s)
++{
++    return s ? s : "-";
++}
++
+ static void
+ connectionHandler(IedServer self, ClientConnection connection, bool connected, void* parameter)
+ {
+@@ -36,7 +43,7 @@ static MmsError
+ fileAccessHandler(void* parameter, MmsServerConnection connection, MmsFileServiceType service,
+                   const char* localFilename, const char* otherFilename)
+ {
+-    printf("fileAccessHandler: service = %i, local-file: %s other-file: %s\n", service, localFilename, otherFilename);
++    printf("fileAccessHandler: service = %i, local-file: %s other-file: %s\n", service, orDash(localFilename), orDash(otherFilename));
+ 
+     /* Don't allow client to rename files */
+     if (service == MMS_FILE_ACCESS_TYPE_RENAME)
+diff --git a/examples/server_example_logging/server_example_logging.c b/examples/server_example_logging/server_example_logging.c
+index e423034..8d50022 100644
+--- a/examples/server_example_logging/server_example_logging.c
++++ b/examples/server_example_logging/server_example_logging.c
+@@ -26,6 +26,13 @@ sigint_handler(int signalId)
+     running = 0;
+ }
+ 
++/* printf("%s", NULL) is undefined: glibc prints "(null)", other C libraries (QNX) fault */
++static const char*
++orDash(const char* s)
++{
++    return s ? s : "-";
++}
++
+ static ControlHandlerResult
+ controlHandlerForBinaryOutput(ControlAction action, void* parameter, MmsValue* value, bool test)
+ {
+@@ -147,7 +154,7 @@ ACSIClassToStr(ACSIClass acsiClass)
+ bool
+ controlBlockAccessHandler(void* parameter, ClientConnection connection, ACSIClass acsiClass, LogicalDevice* ld, LogicalNode* ln, const char* objectName, const char* subObjectName, IedServer_ControlBlockAccessType accessType)
+ {
+-    printf("Access to %s %s/%s.%s\n", ACSIClassToStr(acsiClass), ld->name, ln ? ln->name : "-", objectName);
++    printf("Access to %s %s/%s.%s\n", ACSIClassToStr(acsiClass), ld->name, ln ? ln->name : "-", orDash(objectName));
+ 
+     if (acsiClass == ACSI_CLASS_LCB) {
+         if (accessType == IEC61850_CB_ACCESS_TYPE_READ)
+@@ -163,9 +170,9 @@ static bool
+ listObjectsAccessHandler(void* parameter, ClientConnection connection, ACSIClass acsiClass, LogicalDevice* ld, LogicalNode* ln, const char* objectName, const char* subObjectName, FunctionalConstraint fc)
+ {
+     if (subObjectName)
+-        printf("list objects access[2] to %s/%s.%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", objectName, subObjectName, ACSIClassToStr(acsiClass), acsiClass, FunctionalConstraint_toString(fc));
++        printf("list objects access[2] to %s/%s.%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", orDash(objectName), subObjectName, ACSIClassToStr(acsiClass), acsiClass, orDash(FunctionalConstraint_toString(fc)));
+     else
+-        printf("list objects access[2] to %s/%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", objectName, ACSIClassToStr(acsiClass), acsiClass, FunctionalConstraint_toString(fc));
++        printf("list objects access[2] to %s/%s.%s [acsi-class: %s(%i)] [FC=%s]\n", ld->name, ln ? ln->name : "-", orDash(objectName), ACSIClassToStr(acsiClass), acsiClass, orDash(FunctionalConstraint_toString(fc)));
+ 
+     return true;
+ }
+diff --git a/examples/server_example_setting_groups/server_example_sg.c b/examples/server_example_setting_groups/server_example_sg.c
+index cb3e2ec..c39e8a2 100644
+--- a/examples/server_example_setting_groups/server_example_sg.c
++++ b/examples/server_example_setting_groups/server_example_sg.c
+@@ -36,6 +36,13 @@ void sigint_handler(int signalId)
+     running = 0;
+ }
+ 
++/* printf("%s", NULL) is undefined: glibc prints "(null)", other C libraries (QNX) fault */
++static const char*
++orDash(const char* s)
++{
++    return s ? s : "-";
++}
++
+ static void
+ loadActiveSgValues (int actSG)
+ {
+@@ -98,9 +105,9 @@ readAccessHandler(LogicalDevice* ld, LogicalNode* ln, DataObject* dataObject, Fu
+     void* securityToken = ClientConnection_getSecurityToken(connection);
+ 
+     if (dataObject)
+-        printf("Read access to %s/%s.%s[%s]\n", ld->name, ln->name, dataObject->name, FunctionalConstraint_toString(fc));
++        printf("Read access to %s/%s.%s[%s]\n", ld->name, ln->name, dataObject->name, orDash(FunctionalConstraint_toString(fc)));
+     else
+-        printf("Read access to %s/%s[%s]\n", ld->name, ln->name, FunctionalConstraint_toString(fc));
++        printf("Read access to %s/%s[%s]\n", ld->name, ln->name, orDash(FunctionalConstraint_toString(fc)));
+ 
+     return DATA_ACCESS_ERROR_SUCCESS;
+ }
+-- 
+2.43.0
+

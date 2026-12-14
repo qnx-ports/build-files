@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Syed Ayaan Abbas <301770210+ayaanabbasraza5@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 17:40:36 +0500
+Subject: [PATCH] goose: decode the VLAN priority and VLAN ID correctly
+
+parseGooseMessage() decodes the IEEE 802.1Q tag control information
+with
+
+    priority = buffer[bufPos + 2] & 0xF8 >> 5;
+    vlanId = ((buffer[bufPos + 2] & 0x07) << 8) + buffer[bufPos + 3];
+
+By C precedence the first line is buffer[bufPos + 2] & (0xF8 >> 5),
+that is & 7, so the reported priority is the low three bits of the
+VLAN ID's top nibble instead of the priority (a frame sent with
+priority 4 and VLAN ID 0 is reported with priority 0). The VLAN ID
+mask 0x07 drops bit 11 of the 12-bit VLAN ID.
+
+Decode priority as bits 15-13 and the VLAN ID as bits 11-0. This
+affects every platform. The bug is still present on upstream's
+v1.6_develop branch.
+
+Reported upstream in mz-automation/libiec61850#636.
+---
+ src/goose/goose_receiver.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/goose/goose_receiver.c b/src/goose/goose_receiver.c
+index 15853c3..c2cfa8e 100644
+--- a/src/goose/goose_receiver.c
++++ b/src/goose/goose_receiver.c
+@@ -1128,8 +1128,9 @@ parseGooseMessage(GooseReceiver self, uint8_t* buffer, int numbytes)
+     /* check for VLAN tag */
+     if ((buffer[bufPos] == 0x81) && (buffer[bufPos + 1] == 0x00))
+     {
+-        priority = buffer[bufPos + 2] & 0xF8 >> 5;
+-        vlanId = ((buffer[bufPos + 2] & 0x07) << 8) + buffer[bufPos + 3];
++        /* TCI: priority (3 bits), DEI (1 bit), VLAN ID (12 bits) */
++        priority = (buffer[bufPos + 2] & 0xE0) >> 5;
++        vlanId = ((buffer[bufPos + 2] & 0x0F) << 8) + buffer[bufPos + 3];
+         vlanSet = true;
+         bufPos += 4; /* skip VLAN tag */
+         headerLength += 4;
+-- 
+2.43.0
+

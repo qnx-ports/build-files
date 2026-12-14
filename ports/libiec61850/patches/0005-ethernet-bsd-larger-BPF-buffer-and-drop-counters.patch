@@ -1,0 +1,82 @@
+From db8b0999f88881de8f95080f93ba824bed58a4f1 Mon Sep 17 00:00:00 2001
+From: jenzylove <jennifereze12@gmail.com>
+Date: Sat, 12 Dec 2026 12:00:00 +0000
+Subject: [PATCH 5/5] ethernet/bsd: request a larger BPF buffer, add
+ Ethernet_getStatistics
+
+The default BPF capture buffer holds only a few dozen frames. A
+Sampled Values stream sends 4000 frames per second, so a short
+scheduling delay of the reader overflowed it and frames were lost.
+Request 512 KiB with BIOCSBLEN before BIOCSETIF (the size can only be
+set before the interface is bound). The kernel clamps the request to
+its maximum.
+
+Add Ethernet_getStatistics() to read the kernel's receive and drop
+counters (BIOCGSTATS), so an application can tell when frames were
+lost. It is implemented for the BSD layer only.
+---
+ hal/ethernet/bsd/ethernet_bsd.c | 21 +++++++++++++++++++++
+ hal/inc/hal_ethernet.h          | 11 +++++++++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/hal/ethernet/bsd/ethernet_bsd.c b/hal/ethernet/bsd/ethernet_bsd.c
+index 64f221bf..26466a80 100644
+--- a/hal/ethernet/bsd/ethernet_bsd.c
++++ b/hal/ethernet/bsd/ethernet_bsd.c
+@@ -287,6 +287,13 @@ Ethernet_createSocket(const char* interfaceId, uint8_t* destAddress)
+         return NULL;
+     }
+ 
++    /* Ask for a larger capture buffer before the interface is bound (the
++     * size can only be set then). The default holds a few dozen frames; at
++     * 4000 Sampled Values frames per second a short scheduling stall of the
++     * reader overflowed it. The kernel clamps the request to its maximum. */
++    optval = 512 * 1024;
++    ioctl(self->bpf, BIOCSBLEN, &optval);
++
+     /* Select the network interface for the BPF. */
+     strncpy(ifr.ifr_name, interfaceId, IFNAMSIZ);
+     if (ioctl(self->bpf, BIOCSETIF, &ifr))
+@@ -342,6 +349,20 @@ Ethernet_createSocket(const char* interfaceId, uint8_t* destAddress)
+     return self;
+ }
+ 
++int
++Ethernet_getStatistics(EthernetSocket self, unsigned int* received, unsigned int* dropped)
++{
++    struct bpf_stat st;
++
++    if (!self || ioctl(self->bpf, BIOCGSTATS, &st) == -1)
++        return -1;
++
++    if (received) *received = st.bs_recv;
++    if (dropped) *dropped = st.bs_drop;
++
++    return 0;
++}
++
+ void
+ Ethernet_setMode(EthernetSocket ethSocket, EthernetSocketMode mode)
+ {
+diff --git a/hal/inc/hal_ethernet.h b/hal/inc/hal_ethernet.h
+index 0f17dd6d..b942f246 100644
+--- a/hal/inc/hal_ethernet.h
++++ b/hal/inc/hal_ethernet.h
+@@ -179,6 +179,17 @@ Ethernet_receivePacket(EthernetSocket ethSocket, uint8_t* buffer, int bufferSize
+ PAL_API bool
+ Ethernet_isSupported(void);
+ 
++/**
++ * \brief Packet counters of the socket's capture device (BSD BPF only)
++ *
++ * \param received frames that passed the filter
++ * \param dropped frames the kernel dropped because the capture buffer was full
++ *
++ * \return 0 on success, -1 if the platform has no such counters
++ */
++PAL_API int
++Ethernet_getStatistics(EthernetSocket ethSocket, unsigned int* received, unsigned int* dropped);
++
+ /*! @} */
+ 
+ /*! @} */
