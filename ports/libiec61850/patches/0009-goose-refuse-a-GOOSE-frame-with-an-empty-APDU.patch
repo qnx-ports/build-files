@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Syed Ayaan Abbas <301770210+ayaanabbasraza5@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 17:40:36 +0500
+Subject: [PATCH] goose: refuse a GOOSE frame with an empty APDU
+
+In v1.6.2.1, parseGooseMessage() accepts a GOOSE Length field of 8,
+which leaves an APDU of zero bytes. The frame passes the size check
+"numbytes < length + headerLength", and parseGoosePayload() then reads
+the APDU tag (0x61) one byte past the end of the received frame.
+
+Found by running the upstream fuzz target fuzz_goose_subscriber under
+AddressSanitizer: a 22-byte frame whose Length field is 8 triggers a
+heap-buffer-overflow read of one byte. Refuse an APDU shorter than one
+byte, as for a negative APDU length.
+
+Upstream already fixed this on its v1.6_develop branch (commit fefa708,
+a check in parseGoosePayload()), but the fix is not in the v1.6.2.1
+release that this port builds. This patch can be dropped when the port
+moves to a release that contains fefa708.
+---
+ src/goose/goose_receiver.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/goose/goose_receiver.c b/src/goose/goose_receiver.c
+index c2cfa8e..05cb7d8 100644
+--- a/src/goose/goose_receiver.c
++++ b/src/goose/goose_receiver.c
+@@ -1166,7 +1166,11 @@ parseGooseMessage(GooseReceiver self, uint8_t* buffer, int numbytes)
+ 
+     int apduLength = length - 8;
+ 
+-    if (apduLength < 0)
++    /* An empty APDU (Length = 8) must be refused too: parseGoosePayload()
++     * reads the first APDU byte (the 0x61 tag) without a length check. With
++     * "numbytes < length + headerLength" below, a frame that ends right after
++     * the 8 header bytes would otherwise be read one byte past its end. */
++    if (apduLength < 1)
+     {
+         if (DEBUG_GOOSE_SUBSCRIBER)
+             printf("GOOSE_SUBSCRIBER: Invalid length field\n");
+-- 
+2.43.0
+
