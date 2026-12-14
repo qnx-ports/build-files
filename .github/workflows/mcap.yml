@@ -1,0 +1,73 @@
+name: mcap
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/mcap.yml'
+      - 'ports/mcap/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/mcap.yml'
+      - 'ports/mcap/**'
+
+jobs:
+
+  build:
+    strategy:
+      matrix:
+        # Only QNX 8.0 is built and tested for this port so far.
+        qnx_env: ["800"]
+
+    name: Build mcap for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'mcap')))
+
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Clone LZ4 repository
+        run: |
+          cd ${{ github.workspace }}
+          git clone -b v1.10.0 https://github.com/lz4/lz4.git
+
+      - name: Checkout zstd
+        uses: actions/checkout@v4
+        with:
+          repository: facebook/zstd
+          path: zstd
+          ref: 794ea1b0afca0f020f4e57b6732332231fb23c70
+
+      - name: Checkout mcap
+        uses: actions/checkout@v4
+        with:
+          repository: foxglove/mcap
+          path: mcap
+          ref: 9207fbdd4630e3c0681c52ab8a223187a9084ce5
+
+      - name: Set up QNX environment and build
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          make -C build-files/ports/lz4 install
+          make -C build-files/ports/zstd install
+          QNX_PROJECT_ROOT="$(pwd)/mcap" make -C build-files/ports/mcap install
+          for arch in x86_64 aarch64le; do
+            grep -q -- '-llz4' "$QNX_TARGET/$arch/usr/local/lib/pkgconfig/mcap.pc"
+            grep -q -- '-lzstd' "$QNX_TARGET/$arch/usr/local/lib/pkgconfig/mcap.pc"
+          done
