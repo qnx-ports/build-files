@@ -25,9 +25,10 @@ The upstream source is patched before building. The patches are in `patches/`:
 | `0004-ethernet-bsd-cloning-bpf-device-VLAN-aware-filter-fixes.patch` | Opens the cloning `/dev/bpf`, sets non blocking mode with `fcntl` correctly, accepts VLAN tagged GOOSE and SV frames in the BPF filter, and fixes the byte order of the destination address filter |
 | `0005-ethernet-bsd-larger-BPF-buffer-and-drop-counters.patch` | Requests a 512 KiB BPF buffer so a 4000 frames per second SV stream is not dropped, and adds `Ethernet_getStatistics()` to read the BPF receive and drop counters |
 | `0006-examples-never-pass-NULL-to-printf-s.patch` | Example servers print strings the stack can hand them as NULL; glibc prints `(null)`, the QNX C library faults. Four example servers crashed on their first client request in testing. The patch changes five example files to print `-` instead (no library change) |
+| `0007-sntp-compare-the-host-part-of-the-reply-source.patch` | The SNTP client compared the reply's source, reported as `host:port` on every platform, with the bare server address, so it ignored every reply and never synchronized. The patch compares only the host part. With it, `sntp_example` synchronizes against a QNX `ntpd` |
 
 Patches 0002 and 0004 fix bugs that affect every BSD style platform, not only
-QNX. They are reported upstream in
+QNX, and patch 0007 fixes one that affects every platform. They are reported upstream in
 [mz-automation/libiec61850#634](https://github.com/mz-automation/libiec61850/issues/634).
 
 # Compile the port for QNX in a Docker container
