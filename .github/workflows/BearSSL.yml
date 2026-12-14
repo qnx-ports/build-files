@@ -1,0 +1,47 @@
+name: BearSSL
+
+permissions:
+  contents: write
+  checks: write
+
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/BearSSL.yml'
+      - 'ports/BearSSL/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/BearSSL.yml'
+      - 'ports/BearSSL/**'
+
+jobs:
+
+  build:
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'BearSSL')))
+    steps:
+    - name: Checkout build-files
+      uses: actions/checkout@v4
+      with:
+        path: build-files
+
+    - name: Checkout BearSSL
+      shell: bash
+      run: |
+        git clone https://www.bearssl.org/git/BearSSL
+        cd BearSSL && git checkout v0.6-39-g7bea48e
+
+    - name: Build BearSSL
+      shell: bash
+      run: |
+        source ~/qnx/800/qnxsdp-env.sh
+        QNX_PROJECT_ROOT="$(pwd)/BearSSL" make -C build-files/ports/BearSSL install
