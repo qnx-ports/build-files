@@ -1,0 +1,12 @@
+--- a/src/c/profile/transport/ip/ip_posix.c
++++ b/src/c/profile/transport/ip/ip_posix.c
+@@ -16,9 +16,7 @@
+ #include <uxr/client/config.h>
+ 
+ #include <arpa/inet.h>
+-#if defined(UCLIENT_PLATFORM_POSIX_NOPOLL)
+ #include <sys/socket.h>
+-#endif /* if defined(UCLIENT_PLATFORM_POSIX) */
+ 
+ bool uxr_ip_to_locator(
+         char const* ip,

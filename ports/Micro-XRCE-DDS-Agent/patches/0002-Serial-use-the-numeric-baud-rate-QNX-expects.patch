@@ -1,0 +1,52 @@
+--- a/include/uxr/agent/transport/serial/baud_rate_table_linux.h
++++ b/include/uxr/agent/transport/serial/baud_rate_table_linux.h
+@@ -96,11 +96,13 @@
+     {
+         rv = B115200;
+     }
++#ifdef B230400
+     else if (0 == strcmp(baudrate_str, "230400"))
+     {
+         rv = B230400;
+     }
+-#ifndef __APPLE__
++#endif // B230400
++#if !defined(__APPLE__) && !defined(__QNX__)
+     else if (0 == strcmp(baudrate_str, "460800"))
+     {
+         rv = B460800;
+@@ -149,7 +151,7 @@
+     {
+         rv = B4000000;
+     }
+-#endif // __APPLE__
++#endif // !__APPLE__ && !__QNX__
+     else
+     {
+         speed_t custom_baud_rate = (speed_t)atoi(baudrate_str);
+--- a/test/unittest/transport/serial/BaudRateTableTests.cpp
++++ b/test/unittest/transport/serial/BaudRateTableTests.cpp
+@@ -44,6 +44,15 @@
+         table.push_back(std::make_tuple("38400",      B38400));
+         table.push_back(std::make_tuple("57600",      B57600));
+         table.push_back(std::make_tuple("115200",     B115200));
++#if defined(__QNX__)
++        // QNX's termios.h stops at B115200 and its speed_t is the rate itself,
++        // so higher rates take the custom path and come back unchanged.
++        for (const char* rate : {"230400", "460800", "500000", "576000", "921600", "1000000", "1152000",
++                                 "1500000", "2000000", "2500000", "3000000", "3500000", "4000000"})
++        {
++            table.push_back(std::make_tuple(rate, speed_t(atoi(rate))));
++        }
++#else
+         table.push_back(std::make_tuple("230400",     B230400));
+         table.push_back(std::make_tuple("460800",     B460800));
+         table.push_back(std::make_tuple("500000",     B500000));
+@@ -57,6 +66,7 @@
+         table.push_back(std::make_tuple("3000000",    B3000000));
+         table.push_back(std::make_tuple("3500000",    B3500000));
+         table.push_back(std::make_tuple("4000000",    B4000000));
++#endif // __QNX__
+         table.push_back(std::make_tuple("11",         speed_t(11)));
+     }
+ 
