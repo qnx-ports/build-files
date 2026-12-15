@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: benji282007 <261391279+benji282007@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 08:10:00 -0500
+Subject: [PATCH 4/4] unix/modsocket: Report POLLNVAL for a closed socket.
+
+With MICROPY_PY_SELECT_POSIX_OPTIMISATIONS disabled (required where the
+system's POLL* values differ from MicroPython's, as on QNX), select.poll
+asks the socket itself through MP_STREAM_POLL.  After close() the socket's
+fd is -1, and poll() ignores negative fds, so a closed socket polled as
+"no events" instead of POLLNVAL.  Return MP_STREAM_POLL_NVAL directly,
+matching the fast path.
+
+The test also printed the raw revents value, which run-tests.py compares
+with CPython's output; CPython reports the OS value (0x1000 on QNX), while
+MicroPython uses its own MP_STREAM_POLL_* values on every port.  Add an
+.exp file pinning MicroPython's value, which matches CPython on Linux.
+Fixes tests/extmod/select_poll_basic.py on QNX.
+
+Signed-off-by: benji282007 <261391279+benji282007@users.noreply.github.com>
+---
+diff --git a/ports/unix/modsocket.c b/ports/unix/modsocket.c
+index 618b9b7..b6d10a2 100644
+--- a/ports/unix/modsocket.c
++++ b/ports/unix/modsocket.c
+@@ -153,6 +153,11 @@ static mp_uint_t socket_ioctl(mp_obj_t o_in, mp_uint_t request, uintptr_t arg, i
+ 
+         #if MICROPY_PY_SELECT
+         case MP_STREAM_POLL: {
++            if (self->fd < 0) {
++                // Closed: poll() would silently ignore fd -1, so report it
++                // the way the POSIX fast path in modselect.c does.
++                return MP_STREAM_POLL_NVAL;
++            }
+             mp_uint_t ret = 0;
+             uint8_t pollevents = 0;
+             if (arg & MP_STREAM_POLL_RD) {
+diff --git a/tests/extmod/select_poll_basic.py.exp b/tests/extmod/select_poll_basic.py.exp
+new file mode 100644
+index 0000000..b0b4b44
+--- /dev/null
++++ b/tests/extmod/select_poll_basic.py.exp
+@@ -0,0 +1,2 @@
++modify:TypeError
++1 32
+-- 
+2.43.0

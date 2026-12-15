@@ -11,9 +11,8 @@ upstream `ports/unix` target for QNX Neutrino. Optionally, it also builds the
 **Docs:** https://docs.micropython.org/
 
 Tested with QNX SDP 8.0 on x86_64; aarch64le builds with the same recipe.
-The upstream test-suite passes on target: 937 of 938 test files, with 126 skipped
-for missing optional features. The one failure, `extmod/select_poll_basic.py`,
-expects `POLLNVAL` after `close()`.
+The upstream test-suite passes on target: all 938 test files, with 126 skipped
+for missing optional features.
 
 ## Build
 ```bash
@@ -49,6 +48,7 @@ make MICROPY_USER_C_MODULES=$PWD/../../../qnxpy/micropython
 | `0001` | `sys.platform == "qnx"`, no `d_type`, and the `qnx` variant (selects `nto*-gcc` from `QNX_ARCH`) | platform bits upstream; the variant can stay in this recipe if upstream prefers |
 | `0002` | `_thread` locks use semaphores on QNX (QNX mutexes are owner-checked) | upstream, as a correctness fix |
 | `0003` | GC scans threads parked in blocking calls instead of signalling them (fixes a deadlock and spurious `EINTR`; not QNX-specific) | upstream, as a general unix-port fix (still needs an in-tree caller and a `tests/thread` case) |
+| `0004` | A closed socket reports `POLLNVAL` from `select.poll` on ports without the POSIX poll fast path (it reported no events); an `.exp` file pins MicroPython's `POLLNVAL` value, which differs from QNX's native one | upstream, as a general unix-port fix with its test |
 
 The optional `qnx` module requires the API from `0003` when threads are enabled
 (`MP_THREAD_UNIX_HAVE_BLOCKING`); without it a same-process client/server pair could deadlock in GC.
