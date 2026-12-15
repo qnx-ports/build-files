@@ -1,0 +1,125 @@
+From a6585292bc9eb2368107deb1cdcbe652c2199592 Mon Sep 17 00:00:00 2001
+From: benji282007 <261391279+benji282007@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 07:49:16 +0400
+Subject: [PATCH 2/3] unix/mpthreadport: Use semaphores for _thread locks on
+ QNX.
+
+QNX mutexes are owner-checked: re-locking a held mutex from the owning
+thread returns EDEADLK and unlocking from another thread returns EPERM.
+Python locks have no owner (a lock may be released by a different thread),
+so on QNX implement mp_thread_mutex_t with a POSIX semaphore. Recursive
+mutexes keep using pthread mutexes. Fixes thread/thread_lock5.py and
+thread/thread_heap_lock.py on QNX.
+
+Signed-off-by: benji282007 <261391279+benji282007@users.noreply.github.com>
+---
+ ports/unix/mpthreadport.c | 51 +++++++++++++++++++++++++++++++++------
+ ports/unix/mpthreadport.h |  8 ++++++
+ 2 files changed, 51 insertions(+), 8 deletions(-)
+
+diff --git a/ports/unix/mpthreadport.c b/ports/unix/mpthreadport.c
+index a41b3ec..3daa77f 100644
+--- a/ports/unix/mpthreadport.c
++++ b/ports/unix/mpthreadport.c
+@@ -324,11 +324,7 @@ void mp_thread_finish(void) {
+     mp_thread_unix_end_atomic_section();
+ }
+ 
+-void mp_thread_mutex_init(mp_thread_mutex_t *mutex) {
+-    pthread_mutex_init(mutex, NULL);
+-}
+-
+-int mp_thread_mutex_lock(mp_thread_mutex_t *mutex, int wait) {
++static inline int mp_thread_pthread_mutex_lock(pthread_mutex_t *mutex, int wait) {
+     int ret;
+     if (wait) {
+         ret = pthread_mutex_lock(mutex);
+@@ -346,11 +342,50 @@ int mp_thread_mutex_lock(mp_thread_mutex_t *mutex, int wait) {
+     return -ret;
+ }
+ 
+-void mp_thread_mutex_unlock(mp_thread_mutex_t *mutex) {
++static inline void mp_thread_pthread_mutex_unlock(pthread_mutex_t *mutex) {
+     pthread_mutex_unlock(mutex);
+     // TODO check return value
+ }
+ 
++#if defined(__QNX__)
++
++void mp_thread_mutex_init(mp_thread_mutex_t *mutex) {
++    sem_init(mutex, 0, 1);
++}
++
++int mp_thread_mutex_lock(mp_thread_mutex_t *mutex, int wait) {
++    int ret;
++    do {
++        ret = wait ? sem_wait(mutex) : sem_trywait(mutex);
++    } while (ret == -1 && errno == EINTR);
++    if (ret == 0) {
++        return 1;
++    } else if (!wait && errno == EAGAIN) {
++        return 0;
++    }
++    return -errno;
++}
++
++void mp_thread_mutex_unlock(mp_thread_mutex_t *mutex) {
++    sem_post(mutex);
++}
++
++#else
++
++void mp_thread_mutex_init(mp_thread_mutex_t *mutex) {
++    pthread_mutex_init(mutex, NULL);
++}
++
++int mp_thread_mutex_lock(mp_thread_mutex_t *mutex, int wait) {
++    return mp_thread_pthread_mutex_lock(mutex, wait);
++}
++
++void mp_thread_mutex_unlock(mp_thread_mutex_t *mutex) {
++    mp_thread_pthread_mutex_unlock(mutex);
++}
++
++#endif
++
+ #if MICROPY_PY_THREAD_RECURSIVE_MUTEX
+ 
+ void mp_thread_recursive_mutex_init(mp_thread_recursive_mutex_t *mutex) {
+@@ -362,11 +397,11 @@ void mp_thread_recursive_mutex_init(mp_thread_recursive_mutex_t *mutex) {
+ }
+ 
+ int mp_thread_recursive_mutex_lock(mp_thread_recursive_mutex_t *mutex, int wait) {
+-    return mp_thread_mutex_lock(mutex, wait);
++    return mp_thread_pthread_mutex_lock(mutex, wait);
+ }
+ 
+ void mp_thread_recursive_mutex_unlock(mp_thread_recursive_mutex_t *mutex) {
+-    mp_thread_mutex_unlock(mutex);
++    mp_thread_pthread_mutex_unlock(mutex);
+ }
+ 
+ #endif // MICROPY_PY_THREAD_RECURSIVE_MUTEX
+diff --git a/ports/unix/mpthreadport.h b/ports/unix/mpthreadport.h
+index a38223e..c1ee946 100644
+--- a/ports/unix/mpthreadport.h
++++ b/ports/unix/mpthreadport.h
+@@ -27,7 +27,15 @@
+ #include <pthread.h>
+ #include <stdbool.h>
+ 
++#if defined(__QNX__)
++// QNX mutexes are owner-checked: relocking from the owning thread fails with
++// EDEADLK and unlocking from another thread fails with EPERM.  Python locks
++// have no owner, so use a semaphore for them instead.
++#include <semaphore.h>
++typedef sem_t mp_thread_mutex_t;
++#else
+ typedef pthread_mutex_t mp_thread_mutex_t;
++#endif
+ typedef pthread_mutex_t mp_thread_recursive_mutex_t;
+ 
+ void mp_thread_init(void);
+-- 
+2.53.0
+
