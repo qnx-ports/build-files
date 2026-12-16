@@ -1,0 +1,62 @@
+name: micropython
+
+permissions:
+  contents: write
+  checks: write
+
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/micropython.yml'
+      - 'ports/micropython/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/micropython.yml'
+      - 'ports/micropython/**'
+
+jobs:
+
+  build:
+    strategy:
+      matrix:
+        qnx_env: ["800"]
+    name: Build for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'micropython')))
+    steps:
+    - name: Checkout build-files
+      uses: actions/checkout@v4
+      with:
+        path: build-files
+
+    - name: Read pinned MicroPython commit
+      id: upstream
+      shell: bash
+      run: echo "commit=$(cat build-files/ports/micropython/UPSTREAM_COMMIT)" >> "$GITHUB_OUTPUT"
+
+    - name: Checkout micropython
+      uses: actions/checkout@v4
+      with:
+        repository: micropython/micropython
+        ref: ${{ steps.upstream.outputs.commit }}
+        path: micropython
+
+    - name: Fetch micropython-lib submodule
+      shell: bash
+      run: git -C micropython submodule update --init --depth 1 lib/micropython-lib
+
+    # Default recipe only: no optional user C modules (MICROPY_USER_C_MODULES stays empty).
+    - name: Build micropython
+      shell: bash
+      run: |
+        source ~/qnx/${{ matrix.qnx_env }}/qnxsdp-env.sh
+        QNX_PROJECT_ROOT="$(pwd)/micropython" JLEVEL=$(nproc) make -C build-files/ports/micropython install
