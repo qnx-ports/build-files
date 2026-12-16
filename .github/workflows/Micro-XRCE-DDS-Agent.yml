@@ -1,0 +1,135 @@
+name: Micro-XRCE-DDS-Agent
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/Micro-XRCE-DDS-Agent.yml"
+      - "ports/Micro-XRCE-DDS-Agent/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/Micro-XRCE-DDS-Agent.yml"
+      - "ports/Micro-XRCE-DDS-Agent/**"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        qnx_env: ["800"]
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'Micro-XRCE-DDS-Agent')))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      - name: Checkout Fast-DDS
+        uses: actions/checkout@v4
+        with:
+          repository: qnx-ports/Fast-DDS
+          path: Fast-DDS
+          ref: qnx_v2.14.4
+
+      - name: Checkout tinyxml2
+        uses: actions/checkout@v4
+        with:
+          repository: qnx-ports/tinyxml2
+          path: tinyxml2
+
+      - name: Checkout Fast-CDR
+        uses: actions/checkout@v4
+        with:
+          repository: eProsima/Fast-CDR
+          path: Fast-CDR
+          ref: v2.2.5
+
+      - name: Checkout foonathan_memory_vendor
+        uses: actions/checkout@v4
+        with:
+          repository: eProsima/foonathan_memory_vendor
+          path: foonathan_memory_vendor
+          ref: v1.3.1
+
+      - name: Checkout asio
+        uses: actions/checkout@v4
+        with:
+          repository: qnx-ports/asio
+          path: asio
+
+      - name: Build Fast-DDS
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          WORKSPACE=$PWD
+
+          cd asio/asio
+          ./autogen.sh
+          cd $WORKSPACE
+          make -C build-files/ports/asio install -j$(nproc)
+
+          QNX_PROJECT_ROOT="$(pwd)/Fast-CDR" JLEVEL=$(nproc) make -C build-files/ports/Fast-CDR clean install
+          QNX_PROJECT_ROOT="$(pwd)/foonathan_memory_vendor" JLEVEL=$(nproc) make -C build-files/ports/foonathan_memory_vendor clean install
+          JLEVEL=$(nproc) BUILD_TESTING="OFF" QNX_PROJECT_ROOT="$(pwd)/tinyxml2" make -C build-files/ports/tinyxml2 install
+          QNX_PROJECT_ROOT="$(pwd)/Fast-DDS" JLEVEL=$(nproc) make -C build-files/ports/Fast-DDS clean install
+
+      - name: Checkout spdlog
+        uses: actions/checkout@v4
+        with:
+          repository: gabime/spdlog
+          path: spdlog
+          ref: v1.9.2
+
+      - name: Build spdlog
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          WORKSPACE=$PWD
+          for CPU in x86_64 aarch64; do
+            CPUVARDIR=$CPU
+            if [ "$CPU" == "aarch64" ]; then
+              CPUVARDIR=aarch64le
+            fi
+            cmake -S spdlog -B spdlog/build-$CPUVARDIR \
+              -DCMAKE_TOOLCHAIN_FILE=$WORKSPACE/build-files/ports/Micro-XRCE-DDS-Agent/qnx.nto.toolchain.cmake \
+              -DCMAKE_SYSTEM_PROCESSOR=$CPU \
+              -DCMAKE_C_COMPILER_TARGET=gcc_nto$CPUVARDIR \
+              -DCMAKE_CXX_COMPILER_TARGET=gcc_nto$CPUVARDIR \
+              -DCMAKE_AR=$QNX_HOST/usr/bin/nto$CPU-ar \
+              -DCMAKE_RANLIB=$QNX_HOST/usr/bin/nto$CPU-ranlib \
+              -DCMAKE_CXX_FLAGS="-fPIC -D_QNX_SOURCE" \
+              -DCMAKE_INSTALL_PREFIX=$QNX_TARGET/$CPUVARDIR/usr/local \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DSPDLOG_BUILD_EXAMPLE=OFF
+            cmake --build spdlog/build-$CPUVARDIR -j$(nproc)
+            cmake --install spdlog/build-$CPUVARDIR
+          done
+
+      - name: Checkout Micro-XRCE-DDS-Agent
+        uses: actions/checkout@v4
+        with:
+          repository: eProsima/Micro-XRCE-DDS-Agent
+          path: Micro-XRCE-DDS-Agent
+          ref: v2.4.3
+
+      - name: Build Micro-XRCE-DDS-Agent
+        shell: bash
+        run: |
+          source ~/qnx/800/qnxsdp-env.sh
+          WORKSPACE=$PWD
+          cd $WORKSPACE/Micro-XRCE-DDS-Agent
+          git apply ../build-files/ports/Micro-XRCE-DDS-Agent/patches/*.patch
+          cd $WORKSPACE
+          JLEVEL=$(nproc) make -C build-files/ports/Micro-XRCE-DDS-Agent install
