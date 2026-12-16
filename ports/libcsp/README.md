@@ -2,8 +2,7 @@
 
 [libcsp](https://github.com/libcsp/libcsp) is the CubeSat Space Protocol library: a small network stack used by many small satellites to connect their onboard subsystems to each other and to the ground.
 
-QNX support is in upstream libcsp from https://github.com/libcsp/libcsp/pull/1062 on. No fork is needed. Until that pull request is merged, clone its branch instead:
-`git clone -b qnx-support https://github.com/samadon1/libcsp.git`
+This recipe pins upstream `libcsp/libcsp` at commit `5ba0ccf66ec0301e65160b41e035cb8a7c916949` and applies the QNX 8.0 patch series in `patches/` automatically on first `make` (idempotent across per-architecture builds). The same changes have been submitted upstream in [libcsp/libcsp#1062](https://github.com/libcsp/libcsp/pull/1062) and [libcsp/libcsp#1063](https://github.com/libcsp/libcsp/pull/1063).
 
 **NOTE**: QNX ports are only supported from a Linux host operating system
 
@@ -25,11 +24,12 @@ cd build-files/docker
 # source qnxsdp-env.sh in
 source ~/qnx800/qnxsdp-env.sh
 
-# Clone libcsp
+# Clone libcsp at the pinned commit
 cd ~/qnx_workspace
 git clone https://github.com/libcsp/libcsp.git
+git -C libcsp checkout 5ba0ccf66ec0301e65160b41e035cb8a7c916949
 
-# Build libcsp
+# Build libcsp (applies patches/*.patch automatically)
 make -C build-files/ports/libcsp install JLEVEL=4
 ```
 
@@ -37,14 +37,15 @@ make -C build-files/ports/libcsp install JLEVEL=4
 ```bash
 # Create a workspace
 mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
-# Clone the repos
+# Clone the repos and pin the tested libcsp commit
 git clone https://github.com/qnx-ports/build-files.git
 git clone https://github.com/libcsp/libcsp.git
+git -C libcsp checkout 5ba0ccf66ec0301e65160b41e035cb8a7c916949
 
 # source qnxsdp-env.sh
 source ~/qnx800/qnxsdp-env.sh
 
-# Build libcsp
+# Build libcsp (applies patches/*.patch automatically)
 make -C build-files/ports/libcsp install JLEVEL=4
 ```
 

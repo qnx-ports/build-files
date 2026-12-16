@@ -33,7 +33,7 @@ CMAKE_BUILD_TYPE ?= Release
 
 #override 'all' target to bypass the default QNX build system
 ALL_DEPENDENCIES = libcsp_all
-.PHONY: libcsp_all install clean
+.PHONY: patch libcsp_all install clean
 
 include $(MKFILES_ROOT)/qtargets.mk
 
@@ -54,7 +54,29 @@ CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
              -DCSP_BUILD_SAMPLES=$(BUILD_TESTING)
 
 ifndef NO_TARGET_OVERRIDE
-libcsp_all:
+# Apply the QNX patches once (skipped if already applied). The lock keeps
+# parallel per-CPU builds from patching the shared source tree at the same time.
+PATCH_LOCK = $(QNX_PROJECT_ROOT)/.qnx-patch.lock
+patch:
+	@n=0; while ! mkdir $(PATCH_LOCK) 2>/dev/null; do \
+	  n=$$((n+1)); [ $$n -eq 1 ] && echo "waiting for $(PATCH_LOCK)"; \
+	  [ $$n -ge 120 ] && { echo "stale lock? delete $(PATCH_LOCK)"; exit 1; }; \
+	  sleep 1; done; \
+	rc=0; \
+	if [ -f $(QNX_PROJECT_ROOT)/src/arch/qnx/csp_system.c ]; then \
+	  echo "QNX patches already applied"; \
+	else \
+	  for p in $(PROJECT_ROOT)/patches/*.patch; do \
+	    if git -C $(QNX_PROJECT_ROOT) apply $$p; then \
+	      echo "applied: $$(basename $$p)"; \
+	    else \
+	      rc=1; break; \
+	    fi; \
+	  done; \
+	fi; \
+	rmdir $(PATCH_LOCK); exit $$rc
+
+libcsp_all: patch
 	@mkdir -p build
 	@cd build && $(PKG_CONFIG_ENV) cmake $(CMAKE_ARGS) $(QNX_PROJECT_ROOT)
 	@cd build && make VERBOSE=1 all $(MAKE_ARGS)

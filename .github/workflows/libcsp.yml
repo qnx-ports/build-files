@@ -42,7 +42,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: libcsp/libcsp
-        ref: develop
+        ref: 5ba0ccf66ec0301e65160b41e035cb8a7c916949
         path: libcsp
 
     - name: Build libcsp

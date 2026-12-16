@@ -1,0 +1,52 @@
+From 93797c65837ca858273f1cee74af81db6787ee62 Mon Sep 17 00:00:00 2001
+From: Samuel Donkor <calvinsamueldonkor@gmail.com>
+Date: Sat, 12 Dec 2026 13:52:08 +0000
+Subject: [PATCH 5/7] examples: Use pthread_timedjoin() on QNX
+
+csp_sfp_server_client and simple-sfp-send-recv wait for their threads
+with pthread_timedjoin_np(), a GNU extension. QNX has the same call,
+with the same arguments, under the name pthread_timedjoin().
+
+Map the name when building for QNX.
+
+Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
+---
+ examples/csp_sfp_server_client.c              | 5 +++++
+ samples/posix/simple-sfp-send-recv/src/main.c | 5 +++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/examples/csp_sfp_server_client.c b/examples/csp_sfp_server_client.c
+index 7c43de63..884963ed 100644
+--- a/examples/csp_sfp_server_client.c
++++ b/examples/csp_sfp_server_client.c
+@@ -16,6 +16,11 @@
+ #include <getopt.h>
+ #include <pthread.h>
+ 
++#ifdef __QNX__
++/* QNX names the timed join without the GNU suffix. Same arguments. */
++#define pthread_timedjoin_np pthread_timedjoin
++#endif
++
+ #define RECEIVER_ADDRESS 0
+ #define RECEIVER_PORT    10
+ #define TIMEOUT          10000  /* in ms */
+diff --git a/samples/posix/simple-sfp-send-recv/src/main.c b/samples/posix/simple-sfp-send-recv/src/main.c
+index 59d2471d..f71c237f 100644
+--- a/samples/posix/simple-sfp-send-recv/src/main.c
++++ b/samples/posix/simple-sfp-send-recv/src/main.c
+@@ -16,6 +16,11 @@
+ #include <errno.h>
+ #include <pthread.h>
+ 
++#ifdef __QNX__
++/* QNX names the timed join without the GNU suffix. Same arguments. */
++#define pthread_timedjoin_np pthread_timedjoin
++#endif
++
+ #define RECEIVER_ADDRESS 0
+ #define RECEIVER_PORT    10
+ #define CONN_OPTS        CSP_O_CRC32
+-- 
+2.50.0
+
