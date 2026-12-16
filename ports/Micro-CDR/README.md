@@ -1,55 +1,63 @@
-# Micro-CDR
+# Micro-CDR [![Build](https://github.com/qnx-ports/build-files/actions/workflows/Micro-CDR.yml/badge.svg)](https://github.com/qnx-ports/build-files/actions/workflows/Micro-CDR.yml)
 
-eProsima's CDR serialization library in C, used by the Micro XRCE-DDS Client.
-Version v2.0.1, the one micro-ROS Jazzy pins. It builds for QNX 8.0 without
+**Note**: QNX ports are only supported from a **Linux host** operating system
+Supports QNX8.0
+
+eProsima's CDR serialization library in C, used by the Micro XRCE-DDS Client
+(micro-ROS). Version v2.0.1, the one micro-ROS Jazzy pins. It builds without
 changes, as a static library.
 
-## What it needs first
+Use `$(nproc)` instead of `4` after `JLEVEL=` if you want to use the maximum number of cores to build this project.
 
-Nothing.
+To install the library files at a specific location (e.g. `/tmp/staging`) use options `INSTALL_ROOT_nto=<staging-install-folder>` and `USE_INSTALL_ROOT=true` with the build command.
 
-## Building it
+# Compile the port for QNX in a Docker container
 
-For QNX OS 8.0. The files are written for a Linux- or a Windows-hosted SDP
-8.0; they were built and tested only from the Windows-hosted one, with the
-SDP's own `make` ([`scripts/package-test.sh`](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/scripts/package-test.sh) in Tributary).
-
+Pre-requisite: Install Docker on Ubuntu https://docs.docker.com/engine/install/ubuntu/
 ```bash
+# Create a workspace
 mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
-git clone https://github.com/qnx-ports/build-files.git   # with this port added to ports/
-git clone -b v2.0.1 https://github.com/eProsima/Micro-CDR.git
+git clone https://github.com/qnx-ports/build-files.git
+
+# Build the Docker image and create a container
+cd build-files/docker
+./docker-build-qnx-image.sh
+./docker-create-container.sh
+
+# Now you are in the Docker container
+
+# Source qnxsdp-env.sh in
 source ~/qnx800/qnxsdp-env.sh
-make -C build-files/ports/Micro-CDR QNX_PROJECT_ROOT="$(pwd)/Micro-CDR" \
-  INSTALL_ROOT=<staging-install-folder> USE_INSTALL_ROOT=1 JLEVEL=4 install
+cd ~/qnx_workspace
+
+# Clone Micro-CDR
+git clone -b v2.0.1 https://github.com/eProsima/Micro-CDR.git
+
+# Build Micro-CDR
+JLEVEL=4 make -C build-files/ports/Micro-CDR install
 ```
 
-## The files
+# Compile the port for QNX on Ubuntu host
 
-Written for [Tributary](https://github.com/TitaniumDigitalHoldings/tributary) in a clean room (Tributary's [DECISIONS.md](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/DECISIONS.md), D18), from QNX's
-public documentation of its recursive makefiles and CMake's documentation
-for cross compiling to QNX:
+```bash
+# Clone the repos
+mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
+git clone https://github.com/qnx-ports/build-files.git
+git clone -b v2.0.1 https://github.com/eProsima/Micro-CDR.git
 
-- `Makefile`: the top of the tree; `make` here runs in every CPU folder
-  below it, and `CPULIST` picks which (for example `CPULIST=x86_64`).
-- `nto-x86_64-o/Makefile`, `nto-aarch64-le/Makefile`: one folder per CPU;
-  each only includes `common.mk`.
-- `common.mk`: configures the project with CMake (in `build` inside the CPU
-  folder), builds it with `JLEVEL` jobs, installs it, and cleans it.
-- `qnx-toolchain.cmake`: the CMake toolchain file for qcc and q++, for
-  either CPU, on a Linux- or a Windows-hosted SDP.
-- `project_hooks.cmake`: names the SDP's C header folder as built in, which
-  a Windows-hosted SDP needs (Tributary's [DECISIONS.md](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/DECISIONS.md), D4).
+# Source SDP environment
+source ~/qnx800/qnxsdp-env.sh
+cd ~/qnx_workspace
 
-Variables: `QNX_PROJECT_ROOT` (the source folder, required), `INSTALL_ROOT`
-(default: the SDP's target folder), `PREFIX` (default `/usr/local`),
-`JLEVEL` (build jobs, default 1), `BUILD_TESTING` (`ON` builds the upstream
-tests), `FLAGS` (extra compiler flags), `EXTRA_CMAKE_ARGS`.
+# Build Micro-CDR
+JLEVEL=4 make -C build-files/ports/Micro-CDR install
+```
 
-Everything installs under `<INSTALL_ROOT>/<cpu>/usr/local`, with that folder
-as CMake's install prefix, so the CMake package the project exports names
-the folders where its files are, and the next port can use it from there.
+The library, headers and CMake package install under
+`<INSTALL_ROOT>/<cpu>/usr/local`, where the
+[Micro-XRCE-DDS-Client](../Micro-XRCE-DDS-Client) port finds them.
 
-## Tests
+# Tests
 
-Micro-CDR's own tests were not run on QNX (they need its superbuild); the
-Client's tests exercise it.
+Micro-CDR's own tests need its superbuild, so this port does not build them.
+The Micro-XRCE-DDS-Client port's tests exercise it.

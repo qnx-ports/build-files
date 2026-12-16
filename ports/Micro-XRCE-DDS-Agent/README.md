@@ -1,75 +1,113 @@
-# Micro XRCE-DDS Agent
+# Micro-XRCE-DDS-Agent [![Build](https://github.com/qnx-ports/build-files/actions/workflows/Micro-XRCE-DDS-Agent.yml/badge.svg)](https://github.com/qnx-ports/build-files/actions/workflows/Micro-XRCE-DDS-Agent.yml)
 
-eProsima's Agent for DDS-XRCE: it bridges micro-ROS clients (over UDP, TCP
-or a serial line) to DDS, so microcontrollers join a ROS 2 system. Version
-v2.4.3, the one micro-ROS Jazzy pins, on the Fast-DDS 2.14 line. Four small
-patches in `patches/` (QNX uses the POSIX transports and links libsocket;
-the serial transport learns QNX's termios: numeric baud rates above
-B115200, `IHFLOW`/`OHFLOW`, and `c_ispeed`/`c_ospeed`; `sys/select.h` for
-`fd_set`). It builds a shared library and the `MicroXRCEAgent` program; P2P
-discovery and SocketCAN are off (Tributary's [DECISIONS.md](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/DECISIONS.md), D6).
+**Note**: QNX ports are only supported from a **Linux host** operating system
+Supports QNX8.0
 
-## What it needs first
+eProsima's Agent for DDS-XRCE: it bridges micro-ROS clients (over UDP, TCP or
+a serial line) to DDS, so microcontrollers join a ROS 2 system. Version
+v2.4.3, the one micro-ROS Jazzy pins, on the Fast-DDS 2.14 line. It builds a
+shared library and the `MicroXRCEAgent` program. P2P discovery (which would
+build the Client into the Agent) and SocketCAN (Linux's CAN API) are off.
+The four patches in `patches/`:
 
-Built and installed for the same CPU, where CMake can find them (for example
-through `EXTRA_CMAKE_ARGS="-DCMAKE_PREFIX_PATH=..."`):
+- `0001`: QNX uses the POSIX transports and links libsocket;
+- `0002`: the serial transport passes numeric baud rates above `B115200`,
+  as QNX's termios expects;
+- `0003`: `sys/select.h` for `fd_set`;
+- `0004`: the serial transport sets the line speed with `c_ispeed` and
+  `c_ospeed`, and flow control with `IHFLOW` and `OHFLOW`, on QNX.
 
-- asio, tinyxml2, Fast-CDR v2.2.x and foonathan_memory_vendor;
-- Fast-DDS from qnx-ports/Fast-DDS, branch `qnx_v2.14.4`;
-- spdlog v1.9.2 or newer, built with `-D_QNX_SOURCE` (or configure the Agent
-  with `UAGENT_LOGGER_PROFILE=OFF`);
-- googletest, only with `BUILD_TESTING=ON`.
+Use `$(nproc)` instead of `4` after `JLEVEL=` and `-j` if you want to use the maximum number of cores to build this project.
 
-qnx-ports/build-files has recipes for all but spdlog. On a static Fast-DDS,
-also pass `-DCMAKE_CXX_STANDARD_LIBRARIES=-lsocket` (Tributary's [DECISIONS.md](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/DECISIONS.md), D4).
+To install the library files at a specific location (e.g. `/tmp/staging`) use options `INSTALL_ROOT_nto=<staging-install-folder>` and `USE_INSTALL_ROOT=true` with the build command.
 
-## Building it
+# Dependency warning
 
-For QNX OS 8.0. The files are written for a Linux- or a Windows-hosted SDP
-8.0; they were built and tested only from the Windows-hosted one, with the
-SDP's own `make` ([`scripts/package-test.sh`](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/scripts/package-test.sh) in Tributary).
+You should compile and install its dependencies before proceeding (in order). If you specify `INSTALL_ROOT_nto` for any of the dependencies below, make sure you set the same one across the board.
++ [`Fast-DDS`](https://github.com/qnx-ports/build-files/tree/main/ports/Fast-DDS) (qnx-ports/Fast-DDS, branch `qnx_v2.14.4`) and its own dependencies, as in its README
++ spdlog v1.9.2, built as shown below
++ [`googletest`](https://github.com/qnx-ports/build-files/tree/main/ports/googletest), only to build the tests (`BUILD_TESTING=ON`)
+
+spdlog has no port here; build it for each CPU with this port's toolchain file.
+`_QNX_SOURCE` makes QNX's headers declare the POSIX calls spdlog uses, and the
+SDP's `ar` and `ranlib` are named because spdlog is a C++-only project, for
+which CMake does not pick them by itself:
 
 ```bash
-mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
-git clone https://github.com/qnx-ports/build-files.git   # with this port added to ports/
-git clone -b v2.4.3 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git
-# This port's patches, until a qnx-ports fork carries them:
-for p in build-files/ports/Micro-XRCE-DDS-Agent/patches/*.patch; do patch -d Micro-XRCE-DDS-Agent -p1 < "$p"; done
-source ~/qnx800/qnxsdp-env.sh
-make -C build-files/ports/Micro-XRCE-DDS-Agent QNX_PROJECT_ROOT="$(pwd)/Micro-XRCE-DDS-Agent" \
-  INSTALL_ROOT=<staging-install-folder> USE_INSTALL_ROOT=1 JLEVEL=4 install
+git clone -b v1.9.2 https://github.com/gabime/spdlog.git
+for CPU in x86_64 aarch64; do
+  CPUVARDIR=$CPU
+  if [ "$CPU" == "aarch64" ]; then
+    CPUVARDIR=aarch64le
+  fi
+  cmake -S spdlog -B spdlog/build-$CPUVARDIR \
+    -DCMAKE_TOOLCHAIN_FILE=$PWD/build-files/ports/Micro-XRCE-DDS-Agent/qnx.nto.toolchain.cmake \
+    -DCMAKE_SYSTEM_PROCESSOR=$CPU \
+    -DCMAKE_C_COMPILER_TARGET=gcc_nto$CPUVARDIR \
+    -DCMAKE_CXX_COMPILER_TARGET=gcc_nto$CPUVARDIR \
+    -DCMAKE_AR=$QNX_HOST/usr/bin/nto$CPU-ar \
+    -DCMAKE_RANLIB=$QNX_HOST/usr/bin/nto$CPU-ranlib \
+    -DCMAKE_CXX_FLAGS="-fPIC -D_QNX_SOURCE" \
+    -DCMAKE_INSTALL_PREFIX=$QNX_TARGET/$CPUVARDIR/usr/local \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DSPDLOG_BUILD_EXAMPLE=OFF
+  cmake --build spdlog/build-$CPUVARDIR -j4
+  cmake --install spdlog/build-$CPUVARDIR
+done
 ```
 
-## The files
+To use a staging area, replace `$QNX_TARGET` in `CMAKE_INSTALL_PREFIX` with your `<staging-install-folder>`.
 
-Written for [Tributary](https://github.com/TitaniumDigitalHoldings/tributary) in a clean room (Tributary's [DECISIONS.md](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/DECISIONS.md), D18), from QNX's
-public documentation of its recursive makefiles and CMake's documentation
-for cross compiling to QNX:
+# Compile the port for QNX in a Docker container
 
-- `Makefile`: the top of the tree; `make` here runs in every CPU folder
-  below it, and `CPULIST` picks which (for example `CPULIST=x86_64`).
-- `nto-x86_64-o/Makefile`, `nto-aarch64-le/Makefile`: one folder per CPU;
-  each only includes `common.mk`.
-- `common.mk`: configures the project with CMake (in `build` inside the CPU
-  folder), builds it with `JLEVEL` jobs, installs it, and cleans it.
-- `qnx-toolchain.cmake`: the CMake toolchain file for qcc and q++, for
-  either CPU, on a Linux- or a Windows-hosted SDP.
-- `project_hooks.cmake`: names the SDP's C header folder as built in, which
-  a Windows-hosted SDP needs (Tributary's [DECISIONS.md](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/DECISIONS.md), D4).
+Pre-requisite: Install Docker on Ubuntu https://docs.docker.com/engine/install/ubuntu/
+```bash
+# Create a workspace
+mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
+git clone https://github.com/qnx-ports/build-files.git
 
-Variables: `QNX_PROJECT_ROOT` (the source folder, required), `INSTALL_ROOT`
-(default: the SDP's target folder), `PREFIX` (default `/usr/local`),
-`JLEVEL` (build jobs, default 1), `BUILD_TESTING` (`ON` builds the upstream
-tests), `FLAGS` (extra compiler flags), `EXTRA_CMAKE_ARGS`.
+# Build the Docker image and create a container
+cd build-files/docker
+./docker-build-qnx-image.sh
+./docker-create-container.sh
 
-Everything installs under `<INSTALL_ROOT>/<cpu>/usr/local`, with that folder
-as CMake's install prefix, so the CMake package the project exports names
-the folders where its files are, and the next port can use it from there.
+# Now you are in the Docker container
 
-## Tests
+# Source qnxsdp-env.sh in
+source ~/qnx800/qnxsdp-env.sh
+cd ~/qnx_workspace
 
-Build with `BUILD_TESTING=ON`. Copy each test program from `nto-<cpu>/build/test`
-to the target together with the `agent.refs` file next to it, and run it in
-that folder, with `libmicroxrcedds_agent.so` on `LD_LIBRARY_PATH`. On QNX 8.0
-x86_64 (QEMU), all 10 port-built programs pass
-([`results/qnx/port-agent-unit-tests.log`](https://github.com/TitaniumDigitalHoldings/tributary/blob/main/results/qnx/port-agent-unit-tests.log) in Tributary).
+# Build the dependencies listed above, then
+# clone Micro-XRCE-DDS-Agent and apply the patches
+git clone -b v2.4.3 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git
+cd Micro-XRCE-DDS-Agent && git apply ../build-files/ports/Micro-XRCE-DDS-Agent/patches/*.patch && cd ..
+
+# Build Micro-XRCE-DDS-Agent
+JLEVEL=4 make -C build-files/ports/Micro-XRCE-DDS-Agent install
+```
+
+# Compile the port for QNX on Ubuntu host
+
+```bash
+# Clone the repos
+mkdir -p ~/qnx_workspace && cd ~/qnx_workspace
+git clone https://github.com/qnx-ports/build-files.git
+git clone -b v2.4.3 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git
+cd Micro-XRCE-DDS-Agent && git apply ../build-files/ports/Micro-XRCE-DDS-Agent/patches/*.patch && cd ..
+
+# Source SDP environment
+source ~/qnx800/qnxsdp-env.sh
+cd ~/qnx_workspace
+
+# Build the dependencies listed above, then build Micro-XRCE-DDS-Agent
+JLEVEL=4 make -C build-files/ports/Micro-XRCE-DDS-Agent install
+```
+
+# Tests
+
+Build with `BUILD_TESTING=ON`. Copy each test program from
+`nto-<cpu>/build/test` to the target together with the `agent.refs` file
+next to it, and run it in that folder, with `libmicroxrcedds_agent.so` on
+`LD_LIBRARY_PATH`.
+
+On QNX 8.0 x86_64 (QEMU), all 10 test programs pass (107 tests).

@@ -1,109 +1,97 @@
-# SPDX-License-Identifier: Apache-2.0
-# Rules that every variant folder of this project shares: configure, build,
-# install and clean the project with CMake. Each variant folder's Makefile
-# includes this file, and QNX's make files work out the OS and the CPU from
-# that folder's name (nto-x86_64-o, nto-aarch64-le).
-#
-# Variables a caller may set:
-#   QNX_PROJECT_ROOT  the project's source folder, with its top CMakeLists.txt
-#   INSTALL_ROOT      root of the installed tree (default: the SDP's QNX_TARGET)
-#   USE_INSTALL_ROOT  QNX's switch, left to QNX's make files
-#   PREFIX            install prefix as seen on the target (default /usr/local)
-#   JLEVEL            parallel jobs for the CMake build (default 1)
-#   BUILD_TESTING     ON builds the project's upstream unit tests (default OFF)
-#   FLAGS             extra flags for the C and the C++ compiler
-#   EXTRA_CMAKE_ARGS  extra arguments for the CMake configure step, last on
-#                     its command line, as they are (the shell removes quotes)
-
-# Micro-CDR's own CMake options. This block is the only part of this file
-# that differs between the projects; the rest is the same in all of them.
-#  - a static library, installed straight under the prefix rather than into
-#    a versioned folder of its own, so that the projects built after it find
-#    it there;
-#  - no superbuild (it would fetch and build dependencies of its own);
-#  - no tests or examples. Micro-CDR's tests need its superbuild, so
-#    BUILD_TESTING does not turn them on.
-project_options = \
-	-DBUILD_SHARED_LIBS=OFF \
-	-DUCDR_SUPERBUILD=OFF \
-	-DUCDR_ISOLATED_INSTALL=OFF \
-	-DUCDR_BUILD_TESTS=OFF \
-	-DUCDR_BUILD_EXAMPLES=OFF
-
-# all is the default goal. It is named before any of QNX's make files come
-# in, because they may define targets of their own.
-.PHONY: all install clean
-all:
-
 ifndef QCONFIG
-QCONFIG = qconfig.mk
+QCONFIG=qconfig.mk
 endif
 include $(QCONFIG)
+include $(MKFILES_ROOT)/qmacros.mk
 
-# The real work runs in one CMake build that takes JLEVEL jobs itself, so
-# make runs the steps here one after another even when given -j.
-.NOTPARALLEL:
+NAME = Micro-CDR
+QNX_PROJECT_ROOT ?= $(PRODUCT_ROOT)/../../$(NAME)
 
-# QNX's macros add to a variable named FLAGS for their own compile rules,
-# so the caller's FLAGS is kept before they come in.
-compiler_flags := $(strip $(FLAGS))
+#$(INSTALL_ROOT_$(OS)) is pointing to $QNX_TARGET
+#by default, unless it was manually re-routed to
+#a staging area by setting both INSTALL_ROOT_nto
+#and USE_INSTALL_ROOT
+INSTALL_ROOT ?= $(INSTALL_ROOT_$(OS))
 
-# QNX's macros: OS, CPU and CPUVARDIR (the SDP's folder name for the CPU,
-# x86_64 or aarch64le) from the variant folder's name; PROJECT_ROOT, the
-# folder holding this file; and INSTALL_ROOT_nto, QNX's install root.
-include $(MKFILES_ROOT)/qrules.mk
+#A prefix path to use **on the target**. This is
+#different from INSTALL_ROOT, which refers to a
+#installation destination **on the host machine**.
+#This prefix path may be exposed to the source code,
+#the linker, or package discovery config files (.pc,
+#CMake config modules, etc.). Default is usr/local
+PREFIX ?= usr/local
 
-# INSTALL_ROOT, when given, becomes QNX's install root for the OS. When it
-# is not given, QNX's default (the SDP's target folder) stays.
-ifdef INSTALL_ROOT
-INSTALL_ROOT_$(OS) := $(INSTALL_ROOT)
+#choose Release, Debug
+CMAKE_BUILD_TYPE ?= Release
+
+#override 'all' target to bypass the default QNX build system
+ALL_DEPENDENCIES = $(NAME)_all
+.PHONY: $(NAME)_all install check clean
+
+include $(MKFILES_ROOT)/qtargets.mk
+
+#headers, libraries, etc.
+#
+#$(QNX_TARGET): for architecture-agnostic files shipped with SDP (e.g. headers)
+#$(QNX_TARGET)/$(CPUVARDIR): for architecture-specific files in SDP
+#$(INSTALL_ROOT)/$(CPUVARDIR): any packages that may have been installed in the staging area
+CMAKE_FIND_ROOT_PATH := $(QNX_TARGET);$(QNX_TARGET)/$(CPUVARDIR);$(INSTALL_ROOT)/$(CPUVARDIR)
+
+#Path to CMake modules; These are CMake files installed by other packages
+#for downstreams to discover them automatically. We support discovering
+#CMake-based packages from inside SDP or in the staging area.
+#Note that CMake modules can automatically detect the prefix they are
+#installed in.
+CMAKE_MODULE_PATH := $(QNX_TARGET)/$(CPUVARDIR)/$(PREFIX)/lib/cmake;$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib/cmake
+
+#Headers from INSTALL_ROOT need to be made available by default
+#because CMake and pkg-config do not necessary add it automatically
+#if the include path is "default"
+CFLAGS += $(FLAGS) \
+          -I$(QNX_TARGET)/$(CPUVARDIR)/$(PREFIX)/include -I$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/include \
+          -I$(QNX_TARGET)/$(PREFIX)/include -I$(INSTALL_ROOT)/$(PREFIX)/include \
+          -D_QNX_SOURCE
+
+CXXFLAGS += $(CFLAGS)
+
+LDFLAGS += -Wl,--build-id=md5 -lsocket
+
+#Everything installs under $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX):
+#Micro-CDR's CMake package names its headers as include/ under its
+#install prefix, and each CPU gets a package that names its own
+#library. The Micro-XRCE-DDS-Client port finds it there.
+CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
+             -DCMAKE_SYSTEM_PROCESSOR=$(CPU) \
+             -DCMAKE_EXE_LINKER_FLAGS="$(LDFLAGS)" \
+             -DCMAKE_C_FLAGS="$(CFLAGS) $(CPPFLAGS)" \
+             -DCMAKE_CXX_FLAGS="$(CXXFLAGS) $(CPPFLAGS)" \
+             -DCMAKE_CXX_COMPILER_TARGET=gcc_nto$(CPUVARDIR) \
+             -DCMAKE_C_COMPILER_TARGET=gcc_nto$(CPUVARDIR) \
+             -DCMAKE_INSTALL_PREFIX="$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)" \
+             -DCMAKE_MODULE_PATH="$(CMAKE_MODULE_PATH)" \
+             -DCMAKE_FIND_ROOT_PATH="$(CMAKE_FIND_ROOT_PATH)" \
+             -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) \
+             -DBUILD_SHARED_LIBS=OFF \
+             -DUCDR_SUPERBUILD=OFF \
+             -DUCDR_ISOLATED_INSTALL=OFF \
+             -DUCDR_BUILD_TESTS=OFF \
+             -DUCDR_BUILD_EXAMPLES=OFF
+
+MAKE_ARGS ?= -j $(firstword $(JLEVEL) 1)
+
+ifndef NO_TARGET_OVERRIDE
+$(NAME)_all:
+	@mkdir -p build
+	cd build && cmake $(CMAKE_ARGS) $(QNX_PROJECT_ROOT)
+	@cd build && make VERBOSE=1 all $(MAKE_ARGS)
+
+install check: $(NAME)_all
+	@echo Installing...
+	@cd build && make VERBOSE=1 install $(MAKE_ARGS)
+	@echo Done.
+
+clean iclean spotless:
+	rm -rf build
+
+uninstall:
 endif
-
-PREFIX ?= /usr/local
-CMAKE ?= cmake
-
-cmake_jobs = $(firstword $(JLEVEL) 1)
-build_testing = $(if $(strip $(BUILD_TESTING)),$(strip $(BUILD_TESTING)),OFF)
-
-# Each variant builds in its own folder, build, inside the variant folder.
-build_dir = build
-
-# Where the files install: <install root>/<CPU folder><prefix>, for example
-# C:/x/staging/x86_64/usr/local. This full folder is CMake's install prefix
-# (not /usr/local under a DESTDIR), so the CMake package files a project
-# installs name the folders where its files really are, and the next
-# project can use them from there.
-install_prefix = $(INSTALL_ROOT_$(OS))/$(CPUVARDIR)$(PREFIX)
-
-# The configure step. The toolchain file gets the variant's CPU. The install
-# folder is also where packages are looked for, so a project installed
-# earlier into the same tree is found. EXTRA_CMAKE_ARGS comes last, so it
-# can add to or change any of the settings before it.
-cmake_configure_args = \
-	-G Ninja \
-	"-DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx-toolchain.cmake" \
-	-DQNX_CPUVARDIR=$(CPUVARDIR) \
-	-DCMAKE_BUILD_TYPE=Release \
-	"-DCMAKE_PROJECT_INCLUDE=$(PROJECT_ROOT)/project_hooks.cmake" \
-	"-DCMAKE_INSTALL_PREFIX=$(install_prefix)" \
-	"-DCMAKE_PREFIX_PATH=$(install_prefix)" \
-	$(if $(compiler_flags),"-DCMAKE_C_FLAGS=$(compiler_flags)" "-DCMAKE_CXX_FLAGS=$(compiler_flags)") \
-	$(project_options) \
-	$(EXTRA_CMAKE_ARGS)
-
-# Configure only when the variant has no configured build folder yet:
-# build.ninja is the last file CMake writes. Once it is there, the build
-# step reruns CMake by itself when the project's CMake files change.
-$(build_dir)/build.ninja:
-	$(if $(strip $(QNX_PROJECT_ROOT)),,$(error QNX_PROJECT_ROOT is not set. Set it to the source folder of the project (the folder with its top CMakeLists.txt)))
-	$(if $(wildcard $(QNX_PROJECT_ROOT)/CMakeLists.txt),,$(error QNX_PROJECT_ROOT is $(QNX_PROJECT_ROOT) but that folder has no CMakeLists.txt))
-	$(CMAKE) -S "$(QNX_PROJECT_ROOT)" -B $(build_dir) $(cmake_configure_args)
-
-all: $(build_dir)/build.ninja
-	$(CMAKE) --build $(build_dir) --parallel $(cmake_jobs)
-
-install: all
-	$(CMAKE) --install $(build_dir)
-
-clean:
-	$(RM_HOST) -r $(build_dir)
