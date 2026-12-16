@@ -1,0 +1,158 @@
+From 16da4efef9dfe8db6c93e767328d3af950d8d6cc Mon Sep 17 00:00:00 2001
+From: benji282007 <261391279+benji282007@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 08:32:02 +0400
+Subject: [PATCH 3/3] unix/mpthreadport: Let GC scan threads parked in blocking
+ calls.
+
+mp_thread_gc_others() scans other threads by sending each one
+MP_THREAD_GC_SIGNAL and waiting for its handler.  For a thread that is
+blocked in a system call this has two problems:
+
+- the call is interrupted and fails with EINTR, which is not always
+  retryable (e.g. a QNX MsgSend() the server has already received);
+- if the kernel holds the signal off until the call completes (QNX does
+  this for a REPLY-blocked thread whose server asked for unblock
+  pulses), and the collecting thread is the one that would complete it,
+  the two threads deadlock.
+
+Add mp_thread_unix_blocking_enter()/exit() for code that wraps a
+blocking call that does not touch the heap.  enter() records the
+thread's registers (setjmp) and stack pointer; gc_others() then scans
+that range directly instead of signalling.  exit() takes thread_mutex,
+so it waits for any collection that is still scanning the stack.
+
+Signed-off-by: benji282007 <261391279+benji282007@users.noreply.github.com>
+---
+ ports/unix/mpthreadport.c | 64 +++++++++++++++++++++++++++++++++++++++
+ ports/unix/mpthreadport.h |  5 +++
+ 2 files changed, 69 insertions(+)
+
+diff --git a/ports/unix/mpthreadport.c b/ports/unix/mpthreadport.c
+index 3daa77f..81984a7 100644
+--- a/ports/unix/mpthreadport.c
++++ b/ports/unix/mpthreadport.c
+@@ -40,6 +40,8 @@
+ #include <sched.h>
+ #include <semaphore.h>
+ 
++#include <setjmp.h>
++
+ #include "shared/runtime/gchelper.h"
+ 
+ // Some platforms don't have SIGRTMIN but if we do have it, use it to avoid
+@@ -65,6 +67,13 @@ typedef struct _mp_thread_t {
+     int ready;              // whether the thread is ready and running
+     void *arg;              // thread Python args, a GC root pointer
+     struct _mp_thread_t *next;
++    // Set while the thread is in a blocking system call (see
++    // mp_thread_unix_blocking_enter): the GC then scans the saved registers
++    // and stack directly instead of interrupting the call with a signal.
++    int blocking;
++    void *blocking_sp;
++    char *blocking_stack_top;
++    jmp_buf blocking_regs;
+ } mp_thread_t;
+ 
+ static pthread_key_t tls_key;
+@@ -138,6 +147,7 @@ void mp_thread_init(void) {
+     thread = malloc(sizeof(mp_thread_t));
+     thread->id = pthread_self();
+     thread->ready = 1;
++    thread->blocking = 0;
+     thread->arg = NULL;
+     thread->next = NULL;
+ 
+@@ -201,6 +211,15 @@ void mp_thread_gc_others(void) {
+         if (!th->ready) {
+             continue;
+         }
++        if (th->blocking) {
++            // The thread is parked in a system call and cannot touch the heap
++            // until it takes thread_mutex (held here) in blocking_exit.
++            size_t nregs = sizeof(th->blocking_regs);
++            gc_collect_root((void **)(void *)&th->blocking_regs, nregs / sizeof(uintptr_t));
++            gc_collect_root((void **)th->blocking_sp,
++                ((uintptr_t)th->blocking_stack_top - (uintptr_t)th->blocking_sp) / sizeof(void *));
++            continue;
++        }
+         pthread_kill(th->id, MP_THREAD_GC_SIGNAL);
+         #if defined(__APPLE__)
+         sem_wait(thread_signal_done_p);
+@@ -211,6 +230,50 @@ void mp_thread_gc_others(void) {
+     mp_thread_unix_end_atomic_section();
+ }
+ 
++static mp_thread_t *mp_thread_self(void) {
++    for (mp_thread_t *th = thread; th != NULL; th = th->next) {
++        if (th->id == pthread_self()) {
++            return th;
++        }
++    }
++    return NULL;
++}
++
++// Call around a blocking system call that does not touch the MicroPython heap.
++// Code between enter and exit must not allocate, and any buffers it passes to
++// the call must already be reachable from the caller's stack.
++// Without this, a garbage collection in another thread interrupts the call
++// with MP_THREAD_GC_SIGNAL: the call fails with EINTR (and cannot always be
++// retried, e.g. a QNX MsgSend that the server already received), or, if the
++// signal is held off until the call completes, the collecting thread waits
++// forever when it is the one this call is waiting for.
++MP_NOINLINE void mp_thread_unix_blocking_enter(void) {
++    volatile uintptr_t sp_marker = 0;
++    mp_thread_unix_begin_atomic_section();
++    mp_thread_t *th = mp_thread_self();
++    if (th != NULL) {
++        // Spill all callee-saved registers into this frame (scanned below),
++        // since some libcs mangle registers stored by setjmp.
++        __builtin_unwind_init();
++        setjmp(th->blocking_regs);
++        th->blocking_sp = (void *)&sp_marker;
++        th->blocking_stack_top = MP_STATE_THREAD(stack_top);
++        th->blocking = 1;
++    }
++    mp_thread_unix_end_atomic_section();
++    (void)sp_marker;
++}
++
++void mp_thread_unix_blocking_exit(void) {
++    // Waits for any collection that is scanning this thread's stack.
++    mp_thread_unix_begin_atomic_section();
++    mp_thread_t *th = mp_thread_self();
++    if (th != NULL) {
++        th->blocking = 0;
++    }
++    mp_thread_unix_end_atomic_section();
++}
++
+ mp_state_thread_t *mp_thread_get_state(void) {
+     return (mp_state_thread_t *)pthread_getspecific(tls_key);
+ }
+@@ -293,6 +356,7 @@ mp_uint_t mp_thread_create(void *(*entry)(void *), void *arg, size_t *stack_size
+     mp_thread_t *th = malloc(sizeof(mp_thread_t));
+     th->id = id;
+     th->ready = 0;
++    th->blocking = 0;
+     th->arg = arg;
+     th->next = thread;
+     thread = th;
+diff --git a/ports/unix/mpthreadport.h b/ports/unix/mpthreadport.h
+index c1ee946..1ab4544 100644
+--- a/ports/unix/mpthreadport.h
++++ b/ports/unix/mpthreadport.h
+@@ -45,6 +45,11 @@ void mp_thread_gc_others(void);
+ // Unix version of "enable/disable IRQs".
+ // Functions as a port-global lock for any code that must be serialised.
+ void mp_thread_unix_begin_atomic_section(void);
++// Wrap a blocking system call that does not touch the heap, so other threads'
++// garbage collections scan this thread without signalling it.
++#define MP_THREAD_UNIX_HAVE_BLOCKING (1)
++void mp_thread_unix_blocking_enter(void);
++void mp_thread_unix_blocking_exit(void);
+ void mp_thread_unix_end_atomic_section(void);
+ 
+ // for `-X realtime` command line option
+-- 
+2.53.0
+
