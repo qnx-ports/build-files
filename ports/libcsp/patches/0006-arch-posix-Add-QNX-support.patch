@@ -1,0 +1,196 @@
+From 4c2b1c0f05b311d3358b2c71c5fc359f2ce1a1c8 Mon Sep 17 00:00:00 2001
+From: Samuel Donkor <calvinsamueldonkor@gmail.com>
+Date: Sat, 12 Dec 2026 13:52:08 +0000
+Subject: [PATCH 6/7] arch: posix: Add QNX support
+
+QNX is a POSIX system and the queue, semaphore, clock and time code in
+arch/posix works on it unchanged. Four things do not.
+
+CMake only accepts Linux and Cygwin as POSIX systems, so a build with
+CMAKE_SYSTEM_NAME set to QNX selects no architecture at all.
+csp_system.c uses sysinfo(), reboot() and linux/reboot.h. QNX has no
+<endian.h>, the htobe16() family is in <net/netbyte.h>. And
+eth_linux.c needs AF_PACKET, while sockets live in libsocket.
+
+Accept QNX as a POSIX system and add arch/qnx/csp_system.c for it.
+Free memory is read with stat() on /proc, whose size is the free system
+RAM on QNX. Reboot uses sysmgr_reboot(). QNX has no libc call to power
+the machine off, so shutdown starts the shutdown utility.
+
+A one line arch/qnx/endian.h, on the include path for QNX builds only,
+maps to <net/netbyte.h> so no source file has to change. eth_linux.c is
+left out on QNX and libsocket is linked.
+
+The two QNX files are in arch/qnx and not in arch/posix because the Waf
+build compiles every C file below arch/posix. Only CMake knows about
+QNX, so Waf and Meson builds are unaffected.
+
+Built with qcc from QNX SDP 8.0 for x86_64 and aarch64le. On a QNX
+8.0.0 x86_64 target the unit tests pass (18 checks) and csp_client and
+csp_server exchange traffic with a Linux peer over UDP and ZeroMQ in
+both directions.
+
+Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
+---
+ CMakeLists.txt                |  3 ++
+ src/arch/posix/CMakeLists.txt | 12 ++++++-
+ src/arch/qnx/csp_system.c     | 61 +++++++++++++++++++++++++++++++++++
+ src/arch/qnx/endian.h         |  7 ++++
+ src/drivers/CMakeLists.txt    |  5 ++-
+ src/interfaces/CMakeLists.txt |  5 +++
+ 6 files changed, 91 insertions(+), 2 deletions(-)
+ create mode 100644 src/arch/qnx/csp_system.c
+ create mode 100644 src/arch/qnx/endian.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5dec76c2..97ea846a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -59,6 +59,9 @@ set_property(CACHE CSP_DRIVER_USART PROPERTY STRINGS linux posix)
+ 
+ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+   set(CSP_POSIX 1)
++elseif(CMAKE_SYSTEM_NAME STREQUAL "QNX")
++  set(CSP_POSIX 1)
++  set(CSP_QNX 1)
+ elseif(CMAKE_SYSTEM_NAME STREQUAL "CYGWIN")
+   set(CSP_POSIX 1)
+   message(WARNING "CYGWIN detected: experimental port and ethernet not implemented")
+diff --git a/src/arch/posix/CMakeLists.txt b/src/arch/posix/CMakeLists.txt
+index a78b5c9c..150524ce 100644
+--- a/src/arch/posix/CMakeLists.txt
++++ b/src/arch/posix/CMakeLists.txt
+@@ -2,10 +2,20 @@ target_sources(csp PRIVATE
+   csp_clock.c
+   csp_queue.c
+   csp_semaphore.c
+-  csp_system.c
+   csp_time.c
+   pthread_queue.c
+   )
+ 
++if(CSP_QNX)
++  # QNX differs from the other POSIX systems in two places: the system
++  # hooks, and <endian.h>, which ../qnx/endian.h provides. Both live in
++  # src/arch/qnx so that the Waf and Meson builds, which take every file
++  # in this directory, do not pick them up.
++  target_sources(csp PRIVATE ../qnx/csp_system.c)
++  target_include_directories(csp PRIVATE ../qnx)
++else()
++  target_sources(csp PRIVATE csp_system.c)
++endif()
++
+ find_package(Threads REQUIRED)
+ target_link_libraries(csp PRIVATE Threads::Threads)
+diff --git a/src/arch/qnx/csp_system.c b/src/arch/qnx/csp_system.c
+new file mode 100644
+index 00000000..6235acd5
+--- /dev/null
++++ b/src/arch/qnx/csp_system.c
+@@ -0,0 +1,61 @@
++/*
++ * System hooks for QNX. Used instead of csp_system.c, which depends on
++ * Linux only interfaces (sysinfo(), reboot(), linux/reboot.h).
++ */
++
++#include <csp/csp_hooks.h>
++
++#include <spawn.h>
++#include <stdint.h>
++#include <unistd.h>
++#include <sys/stat.h>
++#include <sys/sysmgr.h>
++
++extern char ** environ;
++
++/*
++ * On QNX the process manager reports the amount of free system RAM as the
++ * size of the /proc directory, so a stat() is all that is needed. The value
++ * matches the FreeMem figure printed by "pidin info".
++ */
++uint32_t csp_memfree_hook(void) {
++	struct stat st;
++
++	if (stat("/proc", &st) != 0) {
++		return 0;
++	}
++	if ((uint64_t)st.st_size > UINT32_MAX) {
++		return UINT32_MAX;
++	}
++	return (uint32_t)st.st_size;
++}
++
++unsigned int csp_ps_hook(csp_packet_t * packet) {
++	(void)packet; /* Avoid compiler warnings about unused parameter */
++	return 0;
++}
++
++/*
++ * sysmgr_reboot() asks the process manager to restart the system. The caller
++ * needs the PROCMGR_AID_REBOOT ability, which root has by default. Without it
++ * the call fails and the node keeps running.
++ */
++void csp_reboot_hook(void) {
++	sync();
++	sysmgr_reboot();
++}
++
++/*
++ * QNX has no libc call to power the machine off. The supported route is the
++ * shutdown utility, which walks the running processes before stopping the
++ * system ("-b": shut down, do not reboot).
++ */
++void csp_shutdown_hook(void) {
++	char arg0[] = "shutdown";
++	char arg1[] = "-b";
++	char * const argv[] = {arg0, arg1, NULL};
++	pid_t pid;
++
++	sync();
++	(void)posix_spawnp(&pid, arg0, NULL, NULL, argv, environ);
++}
+diff --git a/src/arch/qnx/endian.h b/src/arch/qnx/endian.h
+new file mode 100644
+index 00000000..27074bbc
+--- /dev/null
++++ b/src/arch/qnx/endian.h
+@@ -0,0 +1,7 @@
++/*
++ * QNX has no <endian.h>. The htobe16(), be32toh() and related functions
++ * the library uses are declared in <net/netbyte.h>.
++ */
++#pragma once
++
++#include <net/netbyte.h>
+diff --git a/src/drivers/CMakeLists.txt b/src/drivers/CMakeLists.txt
+index b1cddb12..94540660 100644
+--- a/src/drivers/CMakeLists.txt
++++ b/src/drivers/CMakeLists.txt
+@@ -15,7 +15,10 @@ endif()
+ 
+ if(CSP_POSIX)
+   target_sources(csp PRIVATE usart/usart_${CSP_DRIVER_USART}.c)
+-  target_sources(csp PRIVATE eth/eth_linux.c)
++  if(NOT CSP_QNX)
++    # eth_linux.c uses AF_PACKET sockets, which QNX does not have.
++    target_sources(csp PRIVATE eth/eth_linux.c)
++  endif()
+ elseif(CSP_ZEPHYR)
+   target_sources(csp PRIVATE usart/usart_zephyr.c)
+ endif()
+diff --git a/src/interfaces/CMakeLists.txt b/src/interfaces/CMakeLists.txt
+index ebad6c32..3b51d7a1 100644
+--- a/src/interfaces/CMakeLists.txt
++++ b/src/interfaces/CMakeLists.txt
+@@ -24,3 +24,8 @@ endif()
+ if(HAVE_SYS_SOCKET_H AND HAVE_ARPA_INET_H)
+   target_sources(csp PRIVATE csp_if_udp.c)
+ endif()
++
++if(CSP_QNX)
++  # BSD sockets live in libsocket on QNX.
++  target_link_libraries(csp PUBLIC socket)
++endif()
+-- 
+2.50.0
+
