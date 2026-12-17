@@ -1,0 +1,42 @@
+render: find dl_iterate_phdr() in <sys/link.h> on QNX
+
+The classic renderer's OpenGL loader (glad.c) includes <link.h> for
+dl_iterate_phdr(), which it uses to find an already loaded GL platform library
+(libGL, libEGL or libOSMesa). QNX 8.0 has no <link.h>; it declares
+dl_iterate_phdr() in <sys/link.h>, and its C library provides it. QNX's
+callback type takes a const struct dl_phdr_info*, so the callback gets that
+signature on QNX (otherwise GCC warns about an incompatible pointer type).
+The loader's logic is unchanged. Other platforms are unchanged.
+
+The physics engine does not use this code; it runs only when a program calls
+mjr_makeContext() to render with OpenGL.
+
+ports/mujoco/common.mk applies this patch before configuring.
+
+--- a/src/render/classic/glad/glad.c
++++ b/src/render/classic/glad/glad.c
+@@ -112,7 +112,11 @@ void mjGlad_close_gl(void) {
+ static void* mjGlad_libGL;
+ 
+ #if !defined(__APPLE__) && !defined(__HAIKU__)
++#if defined(__QNX__)
++#include <sys/link.h>  // QNX declares dl_iterate_phdr() here; it has no <link.h>
++#else
+ #include <link.h>
++#endif
+ 
+ typedef void* (APIENTRYP PFNGLXGETPROCADDRESSPROC_PRIVATE)(const char*);
+ static PFNGLXGETPROCADDRESSPROC_PRIVATE mjGladGetProcAddressPtr;
+@@ -148,7 +152,12 @@ static const char* mjGlad_platform_basename(const char* s) {
+ }
+ 
+ // See `man 3 dl_iterate_phdr` for detail on how this works.
++#if defined(__QNX__)
++// QNX passes the callback a const pointer.
++static int mjGlad_dl_iterate_callback(const struct dl_phdr_info* info, size_t size, void* data) {
++#else
+ static int mjGlad_dl_iterate_callback(struct dl_phdr_info* info, size_t size, void* data) {
++#endif
+   mjtGLPlatform result = mjGL_NONE;
+   const char* const libname = mjGlad_platform_basename(info->dlpi_name);
+   if (mjGlad_str_startswith(libname, "libGLX.so") || mjGlad_str_startswith(libname, "libGL.so")) {

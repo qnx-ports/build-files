@@ -5,20 +5,24 @@ biomechanics: the `libmujoco` library and its plugins. This port builds MuJoCo 4
 upstream source for QNX SDP 8.0 (x86_64 and aarch64le).
 
 **Note**: the build applies the patches in `patches/` to the MuJoCo source before configuring
-(once; a patch that no longer applies stops the build). There are four:
+(once; a patch that no longer applies stops the build). There are three:
 
-- `0001`: QNX's C library has no per-thread locales (`newlocale()`/`uselocale()`), which MuJoCo's
-  XML reader uses to force the "C" locale. QNX offers only its built-in C locales, so the patch
-  adds an empty QNX branch.
-- `0002`: MuJoCo's installed CMake package config requires OpenGL, which QNX doesn't have in
+- `0001`: MuJoCo's installed CMake package config requires OpenGL, which QNX doesn't have in
   desktop form. Only the simulate library needs it, and the port doesn't build simulate, so the
   patch requires OpenGL only when simulate is built. Without it, `find_package(mujoco)` fails on
-  QNX.
-- `0003`: MuJoCo picks `localtime_r()` by platform macro. QNX has it, but QNX code is compiled
+  QNX. (MuJoCo's main branch has since dropped this requirement, so the patch can go with the
+  next MuJoCo release.)
+- `0002`: MuJoCo picks `localtime_r()` by platform macro. QNX has it, but QNX code is compiled
   with `_QNX_SOURCE`, not `_POSIX_C_SOURCE`, so no branch matched; the patch adds `__QNX__`.
-- `0004`: MuJoCo's OpenGL loader finds libEGL/libGL with `dl_iterate_phdr()` from `<link.h>`,
-  which QNX doesn't have. On QNX the patch `dlopen()`s `libEGL.so` directly. (The engine only
-  loads OpenGL when a program renders.)
+- `0003`: MuJoCo's OpenGL loader includes `<link.h>` for `dl_iterate_phdr()`. QNX declares that
+  function in `<sys/link.h>` instead, and passes the callback a `const` pointer, so the patch
+  includes `<sys/link.h>` and makes the callback's parameter `const` on QNX. The loader's logic is
+  unchanged. (The engine only loads OpenGL when a program renders.)
+
+MuJoCo's XML reader needs no patch: it switches to the "C" locale with `newlocale()`/`uselocale()`.
+QNX's C library doesn't have these, but QNX's libc++ supplies stand-ins that do nothing, which is
+correct on QNX: it offers only its built-in C locales, so numbers are always written and read with
+a `.`.
 
 `project_hooks.cmake` also fixes two fetched dependencies without patching them: miniz is built
 as GNU C90, because QNX's headers use `inline`, and googletest is linked with `libregex`, where
@@ -140,6 +144,7 @@ skipped. `package_uri_test` runs with `MUJOCO_PLUGIN_DIR=lib/package_uri`, as Mu
 runs it.
 
 Two tests allocate more than 2 GB on purpose, and QNX commits memory when it is allocated, so
-give the target at least 4 GB (for QEMU, `mkqnximage --ram=6G`). On QNX 8.0 x86_64 in QEMU,
+give the target 6 GB (for QEMU, `mkqnximage --ram=6G`); with 4 GB,
+`XMLReaderTest.LargeTextureAddressTest` runs out of memory. On QNX 8.0 x86_64 in QEMU,
 all 66 test programs pass: 4,779 tests passed, 0 failed, and 2 skipped by MuJoCo's own platform
 checks (page-protection access tracking, and the `de_DE.UTF-8` locale).
