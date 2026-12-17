@@ -18,10 +18,9 @@ Supported targets on QNX SDP 8.0:
 ```bash
 source ~/qnx800/qnxsdp-env.sh
 
-# Clone upstream Vanetza and fetch PR #342 (QNX 8.0 support) until merged
+# Clone upstream Vanetza and check out the merge of riebl/vanetza#342 (QNX 8.0 support)
 git clone https://github.com/riebl/vanetza.git vanetza
-git -C vanetza fetch origin pull/342/head:qnx8-support
-git -C vanetza checkout qnx8-support
+git -C vanetza checkout 6aabc601b2ddf453b49c1adf2b4835c5302e245f
 
 # Build and install for both x86_64 and aarch64le (or a single target subdir)
 QNX_PROJECT_ROOT="$(pwd)/vanetza" \
