@@ -18,6 +18,8 @@ endif()
 set(QNX TRUE)
 set(CMAKE_SYSTEM_NAME QNX)
 
+# try_compile reads this file again and sees CMAKE_SYSTEM_PROCESSOR only when it is propagated
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_SYSTEM_PROCESSOR)
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64le" OR CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
     set(CMAKE_SYSTEM_PROCESSOR aarch64le)
     set(QNX_VARIANT aarch64le)
