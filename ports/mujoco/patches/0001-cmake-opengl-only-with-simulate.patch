@@ -1,0 +1,27 @@
+cmake: require OpenGL from users of the package only when simulate is in it
+
+MuJoCo's installed mujocoConfig.cmake calls find_dependency(OpenGL), so every
+project that does find_package(mujoco) must be able to find desktop OpenGL.
+libmujoco itself does not link OpenGL (its renderer loads OpenGL at run time);
+only the simulate library, which joins the same export set when
+MUJOCO_BUILD_SIMULATE is on, needs it. QNX 8.0 has no desktop OpenGL, so without
+this change find_package(mujoco) fails on QNX for every user of the port. The
+port builds with MUJOCO_BUILD_SIMULATE=OFF, so the dependency is dropped there;
+builds with simulate keep it.
+
+ports/mujoco/common.mk applies this patch before configuring.
+
+--- a/cmake/mujocoConfig.cmake.in
++++ b/cmake/mujocoConfig.cmake.in
+@@ -15,7 +15,10 @@
+ @PACKAGE_INIT@
+ 
+ include(CMakeFindDependencyMacro)
+-find_dependency(OpenGL)
++# Only the simulate library needs OpenGL; libmujoco itself does not link it.
++if("@MUJOCO_BUILD_SIMULATE@")
++  find_dependency(OpenGL)
++endif()
+ 
+ if(NOT TARGET mujoco AND NOT @PROJECT_NAME@_BINARY_DIR)
+   include("${CMAKE_CURRENT_LIST_DIR}/mujocoTargets.cmake")

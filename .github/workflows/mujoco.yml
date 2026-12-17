@@ -1,0 +1,65 @@
+name: mujoco
+
+permissions:
+  contents: write
+  checks: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/mujoco.yml'
+      - 'ports/mujoco/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/mujoco.yml'
+      - 'ports/mujoco/**'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        qnx_env: ["800"]
+        version:
+          - { ref: "4.1.0" }
+    name: Build mujoco ${{ matrix.version.ref }} for QNX ${{ matrix.qnx_env }}
+    runs-on: ubuntu-22.04-common
+    if: |
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'mujoco'))
+    steps:
+      - name: Checkout build-files
+        uses: actions/checkout@v4
+        with:
+          path: build-files
+
+      # Upstream source; ports/mujoco/common.mk applies ports/mujoco/patches to it
+      - name: Checkout mujoco
+        uses: actions/checkout@v4
+        with:
+          repository: google-deepmind/mujoco
+          ref: ${{ matrix.version.ref }}
+          path: mujoco
+
+      - name: Checkout muslflt
+        uses: actions/checkout@v4
+        with:
+          repository: qnx-ports/muslflt
+          path: muslflt
+
+      # MuJoCo's CMake fetches its dependencies at configure time, so this needs network access
+      - name: Build mujoco
+        shell: bash
+        run: |
+          source ~/qnx/${{ matrix.qnx_env }}/qnxsdp-env.sh
+          # SDP 8.0 has no 32-bit ARM target
+          touch build-files/ports/muslflt/nto-arm/a.le.v7/Makefile.dnm
+          touch build-files/ports/muslflt/nto-arm/o.le.v7/Makefile.dnm
+          touch build-files/ports/muslflt/nto-arm/so.le.v7/Makefile.dnm
+          QNX_PROJECT_ROOT="$(pwd)/muslflt" make -C build-files/ports/muslflt/ INSTALL_ROOT_nto=$PWD/stage USE_INSTALL_ROOT=true install
+          BUILD_TESTING="ON" QNX_PROJECT_ROOT="$(pwd)/mujoco" make -C build-files/ports/mujoco INSTALL_ROOT_nto=$PWD/stage USE_INSTALL_ROOT=true JLEVEL=4 install
