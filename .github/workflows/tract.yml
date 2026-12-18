@@ -1,0 +1,57 @@
+name: tract
+
+permissions:
+  contents: write
+  checks: write
+
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/tract.yml'
+      - 'ports/tract/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/tract.yml'
+      - 'ports/tract/**'
+
+jobs:
+
+  build:
+    runs-on: ubuntu-22.04-common
+    if: |
+      ((github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'tract')))
+    steps:
+    - name: Checkout build-files
+      uses: actions/checkout@v4
+      with:
+        path: build-files
+
+    - name: Checkout tract
+      uses: actions/checkout@v4
+      with:
+        repository: sonos/tract
+        ref: v0.23.11
+        path: tract
+
+    - name: Install Rust
+      shell: bash
+      run: |
+        curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
+        source ~/.cargo/env
+        rustup toolchain install nightly-2026-12-01 --profile minimal --component rust-src
+
+    - name: Build tract
+      shell: bash
+      run: |
+        source ~/.cargo/env
+        source ~/qnx/800/qnxsdp-env.sh
+        build-files/ports/tract/prepare.sh tract
+        BUILD_TESTING="ON" QNX_PROJECT_ROOT="$(pwd)/tract" make -C build-files/ports/tract install
