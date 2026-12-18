@@ -1,0 +1,204 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 237ddc7..7d8a221 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -411,7 +411,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "js-sys",
+  "pollster",
+  "tract-core",
+@@ -572,7 +572,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "js-sys",
+  "png",
+  "pollster",
+@@ -1597,9 +1597,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "filetime"
+-version = "0.2.29"
++version = "0.2.30"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
++checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+ dependencies = [
+  "cfg-if 1.0.4",
+  "libc",
+@@ -1787,14 +1787,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "getrandom"
+-version = "0.4.3"
++version = "0.4.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
++checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
+ dependencies = [
+  "cfg-if 1.0.4",
+  "js-sys",
+  "libc",
+- "r-efi 6.0.0",
++ "r-efi 7.2.0",
+  "rand_core 0.10.1",
+  "wasm-bindgen",
+ ]
+@@ -1913,7 +1913,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "tract",
+  "wasm-bindgen",
+ ]
+@@ -2249,9 +2249,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "inventory"
+-version = "0.3.25"
++version = "0.3.27"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
++checksum = "5e1441be27a32db5bbd5cc938e6f105fb6b3b89a00b89640c85faed43d1287fe"
+ dependencies = [
+  "rustversion",
+ ]
+@@ -2402,7 +2402,7 @@ version = "0.1.35"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+ dependencies = [
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "libc",
+ ]
+ 
+@@ -2669,8 +2669,6 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+ [[package]]
+ name = "memmap2"
+ version = "0.9.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+ dependencies = [
+  "libc",
+ ]
+@@ -2956,7 +2954,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "hound",
+  "js-sys",
+  "pollster",
+@@ -3444,7 +3442,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "serde_json",
+  "tract",
+  "tract-core",
+@@ -3542,7 +3540,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "tract",
+  "wasm-bindgen",
+  "wasm-bindgen-futures",
+@@ -3765,9 +3763,9 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+ 
+ [[package]]
+ name = "r-efi"
+-version = "6.0.0"
++version = "7.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
++checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+ 
+ [[package]]
+ name = "rand"
+@@ -3786,7 +3784,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+ dependencies = [
+  "chacha20",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "rand_core 0.10.1",
+ ]
+ 
+@@ -4308,7 +4306,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "half",
+  "js-sys",
+  "png",
+@@ -4667,7 +4665,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "console_error_panic_hook",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "pollster",
+  "serde",
+  "serde_json",
+@@ -4754,7 +4752,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+ dependencies = [
+  "fastrand",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "once_cell",
+  "rustix 1.1.6",
+  "windows-sys 0.61.2",
+@@ -5679,7 +5677,7 @@ name = "tract-onnx-opl"
+ version = "0.23.11"
+ dependencies = [
+  "env_logger",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "log",
+  "rand 0.10.4",
+  "rand_distr 0.6.0",
+@@ -6732,7 +6730,7 @@ dependencies = [
+  "constant_time_eq",
+  "crc32fast",
+  "flate2",
+- "getrandom 0.4.3",
++ "getrandom 0.4.4",
+  "indexmap",
+  "libc",
+  "memchr",
+diff --git a/Cargo.toml b/Cargo.toml
+index ce6752e..df51cd4 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -2,6 +2,7 @@
+ resolver = "2"
+ exclude = [
+     "tools/asset-mirror",
++    "third_party",
+ ]
+ members = [
+     "examples/bezier-piano/web",
+@@ -304,3 +305,7 @@ opt-level = 2
+ debug = false
+ # strip = "debuginfo" does not work on android and ios
+ incremental = false
++
++# QNX has no madvise(); see ports/tract/memmap2-0.9.12-qnx.patch
++[patch.crates-io]
++memmap2 = { path = "third_party/memmap2" }

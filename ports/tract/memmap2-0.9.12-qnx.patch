@@ -1,0 +1,85 @@
+--- a/src/advice.rs
++++ b/src/advice.rs
+@@ -7,26 +7,42 @@
+     /// **MADV_NORMAL**
+     ///
+     /// No special treatment.  This is the default.
++    #[cfg(not(any(target_os = "qnx", target_os = "nto")))]
+     Normal = libc::MADV_NORMAL,
++    /// QNX has no `madvise()`; the POSIX advice values are used with `posix_madvise()`.
++    #[cfg(any(target_os = "qnx", target_os = "nto"))]
++    Normal = libc::POSIX_MADV_NORMAL,
+ 
+     /// **MADV_RANDOM**
+     ///
+     /// Expect page references in random order.  (Hence, read
+     /// ahead may be less useful than normally.)
++    #[cfg(not(any(target_os = "qnx", target_os = "nto")))]
+     Random = libc::MADV_RANDOM,
++    /// QNX has no `madvise()`; the POSIX advice values are used with `posix_madvise()`.
++    #[cfg(any(target_os = "qnx", target_os = "nto"))]
++    Random = libc::POSIX_MADV_RANDOM,
+ 
+     /// **MADV_SEQUENTIAL**
+     ///
+     /// Expect page references in sequential order.  (Hence, pages
+     /// in the given range can be aggressively read ahead, and may
+     /// be freed soon after they are accessed.)
++    #[cfg(not(any(target_os = "qnx", target_os = "nto")))]
+     Sequential = libc::MADV_SEQUENTIAL,
++    /// QNX has no `madvise()`; the POSIX advice values are used with `posix_madvise()`.
++    #[cfg(any(target_os = "qnx", target_os = "nto"))]
++    Sequential = libc::POSIX_MADV_SEQUENTIAL,
+ 
+     /// **MADV_WILLNEED**
+     ///
+     /// Expect access in the near future.  (Hence, it might be a
+     /// good idea to read some pages ahead.)
++    #[cfg(not(any(target_os = "qnx", target_os = "nto")))]
+     WillNeed = libc::MADV_WILLNEED,
++    /// QNX has no `madvise()`; the POSIX advice values are used with `posix_madvise()`.
++    #[cfg(any(target_os = "qnx", target_os = "nto"))]
++    WillNeed = libc::POSIX_MADV_WILLNEED,
+ 
+     /// **MADV_DONTFORK** - Linux only (since Linux 2.6.16)
+     ///
+@@ -285,7 +301,11 @@
+     /// Using the returned value with conceptually write to the
+     /// mapped pages, i.e. borrowing the mapping when the pages
+     /// are freed results in undefined behaviour.
++    #[cfg(not(any(target_os = "qnx", target_os = "nto")))]
+     DontNeed = libc::MADV_DONTNEED,
++    /// QNX has no `madvise()`; the POSIX advice values are used with `posix_madvise()`.
++    #[cfg(any(target_os = "qnx", target_os = "nto"))]
++    DontNeed = libc::POSIX_MADV_DONTNEED,
+ 
+     //
+     // The rest are Linux-specific
+--- a/src/unix.rs
++++ b/src/unix.rs
+@@ -473,11 +473,22 @@
+         let ptr = self.ptr.offset(offset).cast();
+ 
+         // SAFETY: ptr and len are valid. The burden of giving a safe `advice` value is on the caller.
++        #[cfg(not(any(target_os = "qnx", target_os = "nto")))]
+         if unsafe { libc::madvise(ptr, len, advice) } != 0 {
+-            Err(io::Error::last_os_error())
+-        } else {
+-            Ok(())
++            return Err(io::Error::last_os_error());
+         }
++
++        // QNX Neutrino has no `madvise()`. `posix_madvise()` takes the same
++        // arguments but returns the error number instead of setting errno.
++        #[cfg(any(target_os = "qnx", target_os = "nto"))]
++        {
++            let rc = unsafe { libc::posix_madvise(ptr, len, advice) };
++            if rc != 0 {
++                return Err(io::Error::from_raw_os_error(rc));
++            }
++        }
++
++        Ok(())
+     }
+ 
+     #[cfg(target_os = "linux")]
