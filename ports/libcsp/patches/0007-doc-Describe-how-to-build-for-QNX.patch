@@ -1,4 +1,4 @@
-From 182f6142602b5730ac8a924c7261e55b693b170a Mon Sep 17 00:00:00 2001
+From 2f2d33d024dd180ed36cc675af5d36fad55fbf5b Mon Sep 17 00:00:00 2001
 From: Samuel Donkor <calvinsamueldonkor@gmail.com>
 Date: Sat, 12 Dec 2026 13:52:08 +0000
 Subject: [PATCH 7/7] doc: Describe how to build for QNX
@@ -8,14 +8,14 @@ qcc, and say which interfaces and drivers are available on QNX.
 
 Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
 ---
- doc/INSTALL.md | 31 +++++++++++++++++++++++++++++++
- 1 file changed, 31 insertions(+)
+ doc/INSTALL.md | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
 
 diff --git a/doc/INSTALL.md b/doc/INSTALL.md
-index 7657fcc6..6a6f6f15 100644
+index 7657fcc6..d24611b8 100644
 --- a/doc/INSTALL.md
 +++ b/doc/INSTALL.md
-@@ -97,6 +97,37 @@ when you run `cmake`.
+@@ -97,6 +97,38 @@ when you run `cmake`.
  cmake -B builddir -DCSP_BUILD_SAMPLES=ON
  ```
  
@@ -36,6 +36,7 @@ index 7657fcc6..6a6f6f15 100644
 +set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 +set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 +# Keep pkg-config away from the libraries of the build host
++set(ENV{PKG_CONFIG_PATH} "")
 +set(ENV{PKG_CONFIG_LIBDIR} "$ENV{QNX_TARGET}/x86_64/usr/lib/pkgconfig")
 +set(ENV{PKG_CONFIG_SYSROOT_DIR} "$ENV{QNX_TARGET}")
 +```

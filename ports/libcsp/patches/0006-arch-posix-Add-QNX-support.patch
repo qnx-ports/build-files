@@ -1,4 +1,4 @@
-From 4c2b1c0f05b311d3358b2c71c5fc359f2ce1a1c8 Mon Sep 17 00:00:00 2001
+From 899b1acd3f1b4a700e7a4f4c2f8075f85280b4b1 Mon Sep 17 00:00:00 2001
 From: Samuel Donkor <calvinsamueldonkor@gmail.com>
 Date: Sat, 12 Dec 2026 13:52:08 +0000
 Subject: [PATCH 6/7] arch: posix: Add QNX support
@@ -32,18 +32,18 @@ both directions.
 
 Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
 ---
- CMakeLists.txt                |  3 ++
- src/arch/posix/CMakeLists.txt | 12 ++++++-
- src/arch/qnx/csp_system.c     | 61 +++++++++++++++++++++++++++++++++++
+ CMakeLists.txt                |  5 ++-
+ src/arch/posix/CMakeLists.txt | 13 ++++++-
+ src/arch/qnx/csp_system.c     | 68 +++++++++++++++++++++++++++++++++++
  src/arch/qnx/endian.h         |  7 ++++
  src/drivers/CMakeLists.txt    |  5 ++-
  src/interfaces/CMakeLists.txt |  5 +++
- 6 files changed, 91 insertions(+), 2 deletions(-)
+ 6 files changed, 100 insertions(+), 3 deletions(-)
  create mode 100644 src/arch/qnx/csp_system.c
  create mode 100644 src/arch/qnx/endian.h
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5dec76c2..97ea846a 100644
+index 5dec76c2..39d6ece6 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -59,6 +59,9 @@ set_property(CACHE CSP_DRIVER_USART PROPERTY STRINGS linux posix)
@@ -56,11 +56,20 @@ index 5dec76c2..97ea846a 100644
  elseif(CMAKE_SYSTEM_NAME STREQUAL "CYGWIN")
    set(CSP_POSIX 1)
    message(WARNING "CYGWIN detected: experimental port and ethernet not implemented")
+@@ -73,7 +76,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+   endif()
+ endif()
+ 
+-if(CSP_POSIX AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
++if(CSP_POSIX AND (CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" OR CSP_QNX))
+ 
+   include(CheckIncludeFiles)
+   check_include_files(sys/socket.h HAVE_SYS_SOCKET_H)
 diff --git a/src/arch/posix/CMakeLists.txt b/src/arch/posix/CMakeLists.txt
-index a78b5c9c..150524ce 100644
+index a78b5c9c..5683579a 100644
 --- a/src/arch/posix/CMakeLists.txt
 +++ b/src/arch/posix/CMakeLists.txt
-@@ -2,10 +2,20 @@ target_sources(csp PRIVATE
+@@ -2,10 +2,21 @@ target_sources(csp PRIVATE
    csp_clock.c
    csp_queue.c
    csp_semaphore.c
@@ -74,8 +83,9 @@ index a78b5c9c..150524ce 100644
 +  # hooks, and <endian.h>, which ../qnx/endian.h provides. Both live in
 +  # src/arch/qnx so that the Waf and Meson builds, which take every file
 +  # in this directory, do not pick them up.
++  file(REAL_PATH ../qnx csp_inc_qnx)
 +  target_sources(csp PRIVATE ../qnx/csp_system.c)
-+  target_include_directories(csp PRIVATE ../qnx)
++  target_include_directories(csp PUBLIC $<BUILD_INTERFACE:${csp_inc_qnx}>)
 +else()
 +  target_sources(csp PRIVATE csp_system.c)
 +endif()
@@ -84,10 +94,10 @@ index a78b5c9c..150524ce 100644
  target_link_libraries(csp PRIVATE Threads::Threads)
 diff --git a/src/arch/qnx/csp_system.c b/src/arch/qnx/csp_system.c
 new file mode 100644
-index 00000000..6235acd5
+index 00000000..398b17e5
 --- /dev/null
 +++ b/src/arch/qnx/csp_system.c
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,68 @@
 +/*
 + * System hooks for QNX. Used instead of csp_system.c, which depends on
 + * Linux only interfaces (sysinfo(), reboot(), linux/reboot.h).
@@ -138,16 +148,23 @@ index 00000000..6235acd5
 +/*
 + * QNX has no libc call to power the machine off. The supported route is the
 + * shutdown utility, which walks the running processes before stopping the
-+ * system ("-b": shut down, do not reboot).
++ * system ("-b": shut down, do not reboot). POSIX_SPAWN_NOZOMBIE avoids
++ * leaving a zombie behind if shutdown exits without stopping the system.
 + */
 +void csp_shutdown_hook(void) {
 +	char arg0[] = "shutdown";
 +	char arg1[] = "-b";
 +	char * const argv[] = {arg0, arg1, NULL};
++	posix_spawnattr_t attr;
 +	pid_t pid;
 +
 +	sync();
-+	(void)posix_spawnp(&pid, arg0, NULL, NULL, argv, environ);
++	if (posix_spawnattr_init(&attr) != 0) {
++		return;
++	}
++	(void)posix_spawnattr_setxflags(&attr, POSIX_SPAWN_NOZOMBIE);
++	(void)posix_spawnp(&pid, arg0, NULL, &attr, argv, environ);
++	(void)posix_spawnattr_destroy(&attr);
 +}
 diff --git a/src/arch/qnx/endian.h b/src/arch/qnx/endian.h
 new file mode 100644

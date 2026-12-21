@@ -40,7 +40,8 @@ include $(MKFILES_ROOT)/qtargets.mk
 #libcsp looks for its optional dependencies (libzmq, libyaml, check)
 #with pkg-config. Point pkg-config at the QNX install tree only, so
 #that it can never pick up the libraries of the build host.
-PKG_CONFIG_ENV = PKG_CONFIG_LIBDIR=$(INSTALL_ROOT)/$(CPUVARDIR)$(PREFIX)/lib/pkgconfig \
+PKG_CONFIG_ENV = PKG_CONFIG_PATH="" \
+                 PKG_CONFIG_LIBDIR=$(INSTALL_ROOT)/$(CPUVARDIR)$(PREFIX)/lib/pkgconfig \
                  PKG_CONFIG_SYSROOT_DIR=$(INSTALL_ROOT)/$(CPUVARDIR)
 
 CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
