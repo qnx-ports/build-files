@@ -1,0 +1,38 @@
+From e173005c38ee0533b5bd3584df88fdda360171e2 Mon Sep 17 00:00:00 2001
+From: Samuel Donkor <calvinsamueldonkor@gmail.com>
+Date: Sat, 12 Dec 2026 13:51:31 +0000
+Subject: [PATCH 3/7] samples: simple-sfp-send-recv: Check the arguments before
+ use
+
+main() passes argv[1] and argv[2] to fopen() without looking at argc.
+Started without arguments, the sample hands fopen() a null pointer.
+glibc happens to survive that and the sample prints "Failed to open
+file (null)". A C library is free to crash instead, and the one in
+QNX 8.0 does, with a segmentation violation.
+
+Print a usage line and return when the two file names are missing.
+
+Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
+---
+ samples/posix/simple-sfp-send-recv/src/main.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/samples/posix/simple-sfp-send-recv/src/main.c b/samples/posix/simple-sfp-send-recv/src/main.c
+index 676c740d..59d2471d 100644
+--- a/samples/posix/simple-sfp-send-recv/src/main.c
++++ b/samples/posix/simple-sfp-send-recv/src/main.c
+@@ -120,6 +120,11 @@ static int loopback_tx(csp_iface_t * iface, uint16_t via, csp_packet_t * packet,
+ }
+ 
+ int main(int argc, char * argv[]) {
++    if (argc < 3) {
++        csp_print("Usage: %s <file-to-send> <file-to-write>\n", argv[0]);
++        return 1;
++    }
++
+     /* open existing file */
+     send_file.handle = fopen(argv[1], "rb");
+     if (!send_file.handle) {
+-- 
+2.50.0
+

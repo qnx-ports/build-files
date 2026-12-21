@@ -1,0 +1,75 @@
+From 2383c3bfebf022a24b9c5956eeea266c1b53dbd5 Mon Sep 17 00:00:00 2001
+From: Samuel Donkor <calvinsamueldonkor@gmail.com>
+Date: Sat, 12 Dec 2026 13:51:31 +0000
+Subject: [PATCH 2/7] examples: cmake: Skip CAN and ZeroMQ examples without the
+ libraries
+
+csp_bridge_can2udp and simple-send-canbus call the SocketCAN driver,
+and zmqproxy includes zmq.h. All three were built whenever the samples
+were enabled, so on a system without libsocketcan or libzmq a build
+with CSP_BUILD_SAMPLES=ON stopped with an undefined reference or a
+missing header, although the library itself builds fine without them.
+
+Build each of them only when the library it needs was found.
+
+Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
+---
+ examples/CMakeLists.txt      | 16 +++++++++++-----
+ samples/posix/CMakeLists.txt |  4 +++-
+ 2 files changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/examples/CMakeLists.txt b/examples/CMakeLists.txt
+index 15067e2b..bda3be9e 100644
+--- a/examples/CMakeLists.txt
++++ b/examples/CMakeLists.txt
+@@ -5,8 +5,6 @@ if(CSP_POSIX)
+   add_executable(csp_server_client ${CSP_SAMPLES_EXCLUDE} csp_server_client.c)
+   add_executable(csp_server ${CSP_SAMPLES_EXCLUDE} csp_server.c)
+   add_executable(csp_client ${CSP_SAMPLES_EXCLUDE} csp_client.c)
+-  add_executable(csp_bridge_can2udp ${CSP_SAMPLES_EXCLUDE} csp_bridge_can2udp.c)
+-  add_executable(zmqproxy ${CSP_SAMPLES_EXCLUDE} zmqproxy.c)
+   add_executable(csp_sfp_server_client ${CSP_SAMPLES_EXCLUDE} csp_sfp_server_client.c)
+ 
+   target_include_directories(csp_posix_helper PRIVATE ${csp_inc})
+@@ -14,7 +12,6 @@ if(CSP_POSIX)
+   target_include_directories(csp_server_client PRIVATE ${csp_inc})
+   target_include_directories(csp_server PRIVATE ${csp_inc})
+   target_include_directories(csp_client PRIVATE ${csp_inc})
+-  target_include_directories(zmqproxy PRIVATE ${csp_inc} ${LIBZMQ_INCLUDE_DIRS})
+   target_include_directories(csp_sfp_server_client PRIVATE ${csp_inc})
+ 
+   target_link_libraries(csp_posix_helper PRIVATE csp_common)
+@@ -22,7 +19,16 @@ if(CSP_POSIX)
+   target_link_libraries(csp_server_client PRIVATE csp csp_common csp_posix_helper Threads::Threads)
+   target_link_libraries(csp_server PRIVATE csp csp_common csp_posix_helper Threads::Threads)
+   target_link_libraries(csp_client PRIVATE csp csp_common csp_posix_helper Threads::Threads)
+-  target_link_libraries(csp_bridge_can2udp PRIVATE csp csp_common)
+-  target_link_libraries(zmqproxy PRIVATE csp csp_common Threads::Threads ${LIBZMQ_LINK_LIBRARIES})
+   target_link_libraries(csp_sfp_server_client PRIVATE csp Threads::Threads)
++
++  if(LIBSOCKETCAN_FOUND)
++    add_executable(csp_bridge_can2udp ${CSP_SAMPLES_EXCLUDE} csp_bridge_can2udp.c)
++    target_link_libraries(csp_bridge_can2udp PRIVATE csp csp_common)
++  endif()
++
++  if(LIBZMQ_FOUND)
++    add_executable(zmqproxy ${CSP_SAMPLES_EXCLUDE} zmqproxy.c)
++    target_include_directories(zmqproxy PRIVATE ${csp_inc} ${LIBZMQ_INCLUDE_DIRS})
++    target_link_libraries(zmqproxy PRIVATE csp csp_common Threads::Threads ${LIBZMQ_LINK_LIBRARIES})
++  endif()
+ endif()
+diff --git a/samples/posix/CMakeLists.txt b/samples/posix/CMakeLists.txt
+index d8d90678..ca10b855 100644
+--- a/samples/posix/CMakeLists.txt
++++ b/samples/posix/CMakeLists.txt
+@@ -1,4 +1,6 @@
+-add_subdirectory(simple-send-canbus)
++if(LIBSOCKETCAN_FOUND)
++  add_subdirectory(simple-send-canbus)
++endif()
+ add_subdirectory(simple-send-usart)
+ add_subdirectory(hmac)
+ add_subdirectory(simple-send-udp)
+-- 
+2.50.0
+

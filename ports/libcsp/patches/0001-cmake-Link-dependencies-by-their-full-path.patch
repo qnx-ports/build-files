@@ -1,0 +1,104 @@
+From 7e6393a469c297eb9b158cfbf482d9146d819d15 Mon Sep 17 00:00:00 2001
+From: Samuel Donkor <calvinsamueldonkor@gmail.com>
+Date: Sat, 12 Dec 2026 13:51:31 +0000
+Subject: [PATCH 1/7] cmake: Link dependencies by their full path
+
+pkg_search_module() puts bare library names such as "zmq" in
+<PREFIX>_LIBRARIES. Passing those to target_link_libraries() only
+works when the library sits in a directory the linker searches by
+default. With libzmq, libyaml, libsocketcan or check installed
+anywhere else, for example in a custom prefix or in the sysroot of a
+cross build, CMake reports the library as found and the link then
+fails with "cannot find -lzmq".
+
+Use <PREFIX>_LINK_LIBRARIES, which holds the full path of each
+library.
+
+The unit tests had the matching problem on the compile side: the
+include directory of check was never added, so check.h was only found
+in /usr/include. Add CHECK_INCLUDE_DIRS.
+
+Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
+---
+ examples/CMakeLists.txt       | 2 +-
+ src/CMakeLists.txt            | 2 +-
+ src/drivers/CMakeLists.txt    | 2 +-
+ src/interfaces/CMakeLists.txt | 2 +-
+ unittests/CMakeLists.txt      | 5 +++--
+ 5 files changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/examples/CMakeLists.txt b/examples/CMakeLists.txt
+index ba76fbcd..15067e2b 100644
+--- a/examples/CMakeLists.txt
++++ b/examples/CMakeLists.txt
+@@ -23,6 +23,6 @@ if(CSP_POSIX)
+   target_link_libraries(csp_server PRIVATE csp csp_common csp_posix_helper Threads::Threads)
+   target_link_libraries(csp_client PRIVATE csp csp_common csp_posix_helper Threads::Threads)
+   target_link_libraries(csp_bridge_can2udp PRIVATE csp csp_common)
+-  target_link_libraries(zmqproxy PRIVATE csp csp_common Threads::Threads ${LIBZMQ_LIBRARIES})
++  target_link_libraries(zmqproxy PRIVATE csp csp_common Threads::Threads ${LIBZMQ_LINK_LIBRARIES})
+   target_link_libraries(csp_sfp_server_client PRIVATE csp Threads::Threads)
+ endif()
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 6cf85880..3007f8db 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -49,7 +49,7 @@ if(LIBYAML_FOUND)
+   target_include_directories(csp_yaml PRIVATE
+     ${csp_inc}
+     ${LIBYAML_INCLUDE_DIRS})
+-  target_link_libraries(csp_yaml PRIVATE csp_common ${LIBYAML_LIBRARIES})
++  target_link_libraries(csp_yaml PRIVATE csp_common ${LIBYAML_LINK_LIBRARIES})
+   target_link_libraries(csp PRIVATE csp_yaml)
+   if(BUILD_SHARED_LIBS)
+     set_property(TARGET csp_yaml PROPERTY POSITION_INDEPENDENT_CODE ON)
+diff --git a/src/drivers/CMakeLists.txt b/src/drivers/CMakeLists.txt
+index 04e1a0d1..b1cddb12 100644
+--- a/src/drivers/CMakeLists.txt
++++ b/src/drivers/CMakeLists.txt
+@@ -6,7 +6,7 @@ if(LIBSOCKETCAN_FOUND)
+     ${csp_inc}
+     ${LIBSOCKETCAN_INCLUDE_DIRS})
+   target_link_libraries(driver_can PRIVATE csp_common
+-    ${LIBSOCKETCAN_LIBRARIES})
++    ${LIBSOCKETCAN_LINK_LIBRARIES})
+   target_link_libraries(csp PRIVATE driver_can)
+   if(BUILD_SHARED_LIBS)
+     set_property(TARGET driver_can PROPERTY POSITION_INDEPENDENT_CODE ON)
+diff --git a/src/interfaces/CMakeLists.txt b/src/interfaces/CMakeLists.txt
+index 48b61b8d..ebad6c32 100644
+--- a/src/interfaces/CMakeLists.txt
++++ b/src/interfaces/CMakeLists.txt
+@@ -14,7 +14,7 @@ if(LIBZMQ_FOUND)
+   target_include_directories(if_zmq PRIVATE
+     ${csp_inc}
+     ${LIBZMQ_INCLUDE_DIRS})
+-  target_link_libraries(if_zmq PRIVATE csp_common ${LIBZMQ_LIBRARIES})
++  target_link_libraries(if_zmq PRIVATE csp_common ${LIBZMQ_LINK_LIBRARIES})
+   target_link_libraries(csp PRIVATE if_zmq)
+   if(BUILD_SHARED_LIBS)
+     set_property(TARGET if_zmq PROPERTY POSITION_INDEPENDENT_CODE ON)
+diff --git a/unittests/CMakeLists.txt b/unittests/CMakeLists.txt
+index 71ca30e3..bef8e516 100644
+--- a/unittests/CMakeLists.txt
++++ b/unittests/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ if(CHECK_FOUND)
+   add_executable(csp_tests)
+-  target_link_libraries(csp_tests PRIVATE csp ${CHECK_LIBRARIES})
++  target_include_directories(csp_tests PRIVATE ${CHECK_INCLUDE_DIRS})
++  target_link_libraries(csp_tests PRIVATE csp ${CHECK_LINK_LIBRARIES})
+   target_sources(csp_tests PRIVATE
+     main.c
+     queue.c
+@@ -13,6 +14,6 @@ if(CHECK_FOUND)
+   if(LIBZMQ_FOUND)
+     target_sources(csp_tests PRIVATE zmqhub.c)
+     target_include_directories(csp_tests PRIVATE ${LIBZMQ_INCLUDE_DIRS})
+-    target_link_libraries(csp_tests PRIVATE ${LIBZMQ_LIBRARIES})
++    target_link_libraries(csp_tests PRIVATE ${LIBZMQ_LINK_LIBRARIES})
+   endif()
+ endif()
+-- 
+2.50.0
+
