@@ -73,11 +73,12 @@ What is available on QNX: the core stack (routing, RDP, SFP, CMP, HMAC, CRC32), 
 
 `BUILD_TESTING=ON` builds the examples and, when the check port is installed, the unit tests:
 ```bash
+git clone https://github.com/qnx-ports/check.git
 make -C build-files/ports/check install JLEVEL=4
 make -C build-files/ports/libcsp install BUILD_TESTING=ON JLEVEL=4
 
 cd build-files/ports/libcsp/nto-x86_64-o/build
-scp unittests/csp_tests examples/csp_server_client examples/csp_arch <user>@<target>:/tmp/
+scp unittests/csp_tests examples/csp_server_client examples/csp_server examples/csp_arch <user>@<target>:/tmp/
 scp $QNX_TARGET/x86_64/usr/local/lib/libcheck.so.0 <user>@<target>:/tmp/
 ```
 On the target:

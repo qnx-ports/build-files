@@ -1,4 +1,4 @@
-From 93797c65837ca858273f1cee74af81db6787ee62 Mon Sep 17 00:00:00 2001
+From 8f2c743db43e5219c4a01c8013551322d9a2d5ae Mon Sep 17 00:00:00 2001
 From: Samuel Donkor <calvinsamueldonkor@gmail.com>
 Date: Sat, 12 Dec 2026 13:52:08 +0000
 Subject: [PATCH 5/7] examples: Use pthread_timedjoin() on QNX

@@ -1,4 +1,4 @@
-From 899b1acd3f1b4a700e7a4f4c2f8075f85280b4b1 Mon Sep 17 00:00:00 2001
+From 73a87223d7ab80addc8c3f949122e934462d4390 Mon Sep 17 00:00:00 2001
 From: Samuel Donkor <calvinsamueldonkor@gmail.com>
 Date: Sat, 12 Dec 2026 13:52:08 +0000
 Subject: [PATCH 6/7] arch: posix: Add QNX support
@@ -32,18 +32,18 @@ both directions.
 
 Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
 ---
- CMakeLists.txt                |  5 ++-
- src/arch/posix/CMakeLists.txt | 13 ++++++-
+ CMakeLists.txt                |  8 ++++-
+ src/arch/posix/CMakeLists.txt | 12 ++++++-
  src/arch/qnx/csp_system.c     | 68 +++++++++++++++++++++++++++++++++++
  src/arch/qnx/endian.h         |  7 ++++
  src/drivers/CMakeLists.txt    |  5 ++-
  src/interfaces/CMakeLists.txt |  5 +++
- 6 files changed, 100 insertions(+), 3 deletions(-)
+ 6 files changed, 102 insertions(+), 3 deletions(-)
  create mode 100644 src/arch/qnx/csp_system.c
  create mode 100644 src/arch/qnx/endian.h
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5dec76c2..39d6ece6 100644
+index 5dec76c2..85919bad 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -59,6 +59,9 @@ set_property(CACHE CSP_DRIVER_USART PROPERTY STRINGS linux posix)
@@ -65,11 +65,21 @@ index 5dec76c2..39d6ece6 100644
  
    include(CheckIncludeFiles)
    check_include_files(sys/socket.h HAVE_SYS_SOCKET_H)
+@@ -160,6 +163,9 @@ if(${CSP_ENABLE_PYTHON3_BINDINGS})
+     Python3_add_library(libcsp_py3 MODULE WITH_SOABI src/bindings/python/pycsp.c)
+     add_compile_options(-Wno-missing-prototypes -Wno-unused-parameter)
+     target_include_directories(libcsp_py3 PUBLIC ${csp_inc})
++    if(CSP_QNX)
++      target_include_directories(libcsp_py3 PRIVATE src/arch/qnx)
++    endif()
+     target_link_libraries(libcsp_py3 PUBLIC csp)
+ 
+     set(CSP_PYTHON3_INSTALL_DIR "" CACHE STRING "Python module installation directory")
 diff --git a/src/arch/posix/CMakeLists.txt b/src/arch/posix/CMakeLists.txt
-index a78b5c9c..5683579a 100644
+index a78b5c9c..821a6749 100644
 --- a/src/arch/posix/CMakeLists.txt
 +++ b/src/arch/posix/CMakeLists.txt
-@@ -2,10 +2,21 @@ target_sources(csp PRIVATE
+@@ -2,10 +2,20 @@ target_sources(csp PRIVATE
    csp_clock.c
    csp_queue.c
    csp_semaphore.c
@@ -81,11 +91,10 @@ index a78b5c9c..5683579a 100644
 +if(CSP_QNX)
 +  # QNX differs from the other POSIX systems in two places: the system
 +  # hooks, and <endian.h>, which ../qnx/endian.h provides. Both live in
-+  # src/arch/qnx so that the Waf and Meson builds, which take every file
-+  # in this directory, do not pick them up.
-+  file(REAL_PATH ../qnx csp_inc_qnx)
++  # src/arch/qnx so that the Waf build, which takes every file in this
++  # directory, does not pick them up.
 +  target_sources(csp PRIVATE ../qnx/csp_system.c)
-+  target_include_directories(csp PUBLIC $<BUILD_INTERFACE:${csp_inc_qnx}>)
++  target_include_directories(csp PRIVATE ../qnx)
 +else()
 +  target_sources(csp PRIVATE csp_system.c)
 +endif()
@@ -94,7 +103,7 @@ index a78b5c9c..5683579a 100644
  target_link_libraries(csp PRIVATE Threads::Threads)
 diff --git a/src/arch/qnx/csp_system.c b/src/arch/qnx/csp_system.c
 new file mode 100644
-index 00000000..398b17e5
+index 00000000..4e3dab93
 --- /dev/null
 +++ b/src/arch/qnx/csp_system.c
 @@ -0,0 +1,68 @@
@@ -121,7 +130,7 @@ index 00000000..398b17e5
 +uint32_t csp_memfree_hook(void) {
 +	struct stat st;
 +
-+	if (stat("/proc", &st) != 0) {
++	if (stat("/proc", &st) != 0 || st.st_size <= 0) {
 +		return 0;
 +	}
 +	if ((uint64_t)st.st_size > UINT32_MAX) {

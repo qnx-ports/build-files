@@ -48,6 +48,5 @@ jobs:
     - name: Build libcsp
       shell: bash
       run: |
-        source ~/qnx/800/qnxsdp-env.sh
+        source ~/qnx/${{ matrix.qnx_env }}/qnxsdp-env.sh
         BUILD_TESTING="ON" QNX_PROJECT_ROOT="$(pwd)/libcsp" make -C build-files/ports/libcsp install
-

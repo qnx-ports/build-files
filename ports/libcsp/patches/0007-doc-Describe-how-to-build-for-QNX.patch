@@ -1,4 +1,4 @@
-From 2f2d33d024dd180ed36cc675af5d36fad55fbf5b Mon Sep 17 00:00:00 2001
+From 8f93e98c23034e8b15a491210259abeeb6ff5485 Mon Sep 17 00:00:00 2001
 From: Samuel Donkor <calvinsamueldonkor@gmail.com>
 Date: Sat, 12 Dec 2026 13:52:08 +0000
 Subject: [PATCH 7/7] doc: Describe how to build for QNX
@@ -12,7 +12,7 @@ Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
  1 file changed, 32 insertions(+)
 
 diff --git a/doc/INSTALL.md b/doc/INSTALL.md
-index 7657fcc6..d24611b8 100644
+index 7657fcc6..c46cf251 100644
 --- a/doc/INSTALL.md
 +++ b/doc/INSTALL.md
 @@ -97,6 +97,38 @@ when you run `cmake`.
@@ -38,7 +38,7 @@ index 7657fcc6..d24611b8 100644
 +# Keep pkg-config away from the libraries of the build host
 +set(ENV{PKG_CONFIG_PATH} "")
 +set(ENV{PKG_CONFIG_LIBDIR} "$ENV{QNX_TARGET}/x86_64/usr/lib/pkgconfig")
-+set(ENV{PKG_CONFIG_SYSROOT_DIR} "$ENV{QNX_TARGET}")
++set(ENV{PKG_CONFIG_SYSROOT_DIR} "$ENV{QNX_TARGET}/x86_64")
 +```
 +
 +```shell

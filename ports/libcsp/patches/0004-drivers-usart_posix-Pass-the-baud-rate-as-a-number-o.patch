@@ -1,4 +1,4 @@
-From 1ac96418a399075e2a49d7983763ae793608e1d3 Mon Sep 17 00:00:00 2001
+From c66d7816d3f367867a4bcd994fdab0f9303bbed4 Mon Sep 17 00:00:00 2001
 From: Samuel Donkor <calvinsamueldonkor@gmail.com>
 Date: Sat, 12 Dec 2026 13:52:08 +0000
 Subject: [PATCH 4/7] drivers: usart_posix: Pass the baud rate as a number on
@@ -14,26 +14,32 @@ lets a caller ask for any rate the serial driver supports.
 
 Signed-off-by: Samuel Donkor <calvinsamueldonkor@gmail.com>
 ---
- src/drivers/usart/usart_posix.c | 6 ++++++
- 1 file changed, 6 insertions(+)
+ src/drivers/usart/usart_posix.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/src/drivers/usart/usart_posix.c b/src/drivers/usart/usart_posix.c
-index 96c726f0..b6fd3ec1 100644
+index 96c726f0..b6ddf458 100644
 --- a/src/drivers/usart/usart_posix.c
 +++ b/src/drivers/usart/usart_posix.c
-@@ -73,6 +73,11 @@ int csp_usart_open(const csp_usart_conf_t * conf, csp_usart_callback_t rx_callba
+@@ -72,7 +72,16 @@ int csp_usart_open(const csp_usart_conf_t * conf, csp_usart_callback_t rx_callba
+ 		return CSP_ERR_INVAL;
  	}
  
- 	int brate = 0;
+-	int brate = 0;
++	speed_t brate = 0;
 +#ifdef __QNX__
 +	/* QNX termios takes the numeric rate itself, so any speed the serial
 +	 * driver supports can be requested, not only the POSIX Bxxx set. */
++	if (conf->baudrate == 0) {
++		csp_print("%s: Unsupported baudrate: %u\n", __func__, conf->baudrate);
++		return CSP_ERR_INVAL;
++	}
 +	brate = (speed_t)conf->baudrate;
 +#else
  	switch (conf->baudrate) {
  		case 4800:
  			brate = B4800;
-@@ -137,6 +142,7 @@ int csp_usart_open(const csp_usart_conf_t * conf, csp_usart_callback_t rx_callba
+@@ -137,6 +146,7 @@ int csp_usart_open(const csp_usart_conf_t * conf, csp_usart_callback_t rx_callba
  			csp_print("%s: Unsupported baudrate: %u\n", __func__, conf->baudrate);
  			return CSP_ERR_INVAL;
  	}

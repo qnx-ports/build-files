@@ -31,6 +31,8 @@ BUILD_SHARED_LIBS ?= OFF
 #choose Release or Debug
 CMAKE_BUILD_TYPE ?= Release
 
+MAKE_ARGS ?= -j $(firstword $(JLEVEL) 1)
+
 #override 'all' target to bypass the default QNX build system
 ALL_DEPENDENCIES = libcsp_all
 .PHONY: patch libcsp_all install clean
@@ -55,36 +57,34 @@ CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
              -DCSP_BUILD_SAMPLES=$(BUILD_TESTING)
 
 ifndef NO_TARGET_OVERRIDE
-# Apply the QNX patches once (skipped if already applied). The lock keeps
-# parallel per-CPU builds from patching the shared source tree at the same time.
+# Apply the QNX patch series atomically once (skipped if already applied).
+# The lock keeps parallel per-CPU builds from patching the shared source tree
+# at the same time.
 PATCH_LOCK = $(QNX_PROJECT_ROOT)/.qnx-patch.lock
+PATCH_STAMP = $(QNX_PROJECT_ROOT)/.qnx-patched
 patch:
-	@n=0; while ! mkdir $(PATCH_LOCK) 2>/dev/null; do \
+	@[ -d "$(QNX_PROJECT_ROOT)" ] || { echo "Error: source directory not found: $(QNX_PROJECT_ROOT)"; exit 1; }; \
+	n=0; while ! mkdir "$(PATCH_LOCK)" 2>/dev/null; do \
 	  n=$$((n+1)); [ $$n -eq 1 ] && echo "waiting for $(PATCH_LOCK)"; \
 	  [ $$n -ge 120 ] && { echo "stale lock? delete $(PATCH_LOCK)"; exit 1; }; \
 	  sleep 1; done; \
-	rc=0; \
-	if [ -f $(QNX_PROJECT_ROOT)/src/arch/qnx/csp_system.c ]; then \
+	trap 'rmdir "$(PATCH_LOCK)" 2>/dev/null || true' EXIT INT TERM; \
+	if [ -f "$(PATCH_STAMP)" ]; then \
 	  echo "QNX patches already applied"; \
 	else \
-	  for p in $(PROJECT_ROOT)/patches/*.patch; do \
-	    if git -C $(QNX_PROJECT_ROOT) apply $$p; then \
-	      echo "applied: $$(basename $$p)"; \
-	    else \
-	      rc=1; break; \
-	    fi; \
-	  done; \
-	fi; \
-	rmdir $(PATCH_LOCK); exit $$rc
+	  cat "$(PROJECT_ROOT)"/patches/*.patch | git -C "$(QNX_PROJECT_ROOT)" apply && \
+	  touch "$(PATCH_STAMP)" && \
+	  echo "applied QNX patch series"; \
+	fi
 
 libcsp_all: patch
 	@mkdir -p build
-	@cd build && $(PKG_CONFIG_ENV) cmake $(CMAKE_ARGS) $(QNX_PROJECT_ROOT)
+	@cd build && $(PKG_CONFIG_ENV) cmake $(CMAKE_ARGS) "$(QNX_PROJECT_ROOT)"
 	@cd build && make VERBOSE=1 all $(MAKE_ARGS)
 
 install: libcsp_all
 	@echo Installing...
-	@cd build && make VERBOSE=1 install all DESTDIR=$(INSTALL_ROOT)/$(CPUVARDIR) $(MAKE_ARGS)
+	@cd build && make VERBOSE=1 install DESTDIR="$(INSTALL_ROOT)/$(CPUVARDIR)" $(MAKE_ARGS)
 	@echo Done.
 
 clean:
