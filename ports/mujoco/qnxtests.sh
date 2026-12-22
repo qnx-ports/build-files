@@ -1,10 +1,11 @@
 #!/bin/sh
 # Run MuJoCo's unit tests on a QNX target and print pass/fail counts.
 #
-# Layout expected in the current directory (see README.md, "How to run tests"):
-#   bin/                 the *_test executables from nto-<cpu>/build/bin
-#   lib/                 libmujoco.so* from nto-<cpu>/build/lib
-#   lib/mujoco_plugin/   MuJoCo's plugin libraries from nto-<cpu>/build/lib/mujoco_plugin
+# This script's directory is <prefix>/bin/mujoco_tests, as installed by the port's Makefile
+# with BUILD_TESTING=ON (see README.md, "How to run tests"):
+#   *_test               the test programs
+#   lib/                 copy libmujoco.so* here, or have it on LD_LIBRARY_PATH
+#   lib/mujoco_plugin/   MuJoCo's plugin libraries
 #   lib/package_uri/     libpackage_uri.so, the package:// resource provider; as upstream's
 #                        CMake does, package_uri_test runs with MUJOCO_PLUGIN_DIR set to it
 #   test/  model/        the test/ and model/ directories of the MuJoCo source tree
@@ -16,16 +17,17 @@
 # Uses shell built-ins only, so it runs on minimal images without sed or grep.
 
 set -f                      # no globbing when splitting gtest output lines below
+case "$0" in */*) cd "${0%/*}" || exit 2 ;; esac
 ROOT=$(pwd)
 export LD_LIBRARY_PATH="$ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export TEST_SRCDIR="$ROOT"                       # test/fixture.cc finds test/ and model/ here
 mkdir -p "$ROOT/results"
 
 bins_ok=0; bins_bad=0; cases_ok=0; cases_bad=0; cases_skip=0; skipped=0; failed=""
-cd "$ROOT/test" || { echo "missing $ROOT/test (copy MuJoCo's test/ directory here)"; exit 2; }
+cd "$ROOT/test" || { echo "missing $ROOT/test (MuJoCo's test/ directory)"; exit 2; }
 
 set +f
-for t in "$ROOT"/bin/*_test; do
+for t in "$ROOT"/*_test; do
     set -f
     [ -x "$t" ] || continue
     name=${t##*/}

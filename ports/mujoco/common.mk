@@ -31,8 +31,12 @@ ALL_DEPENDENCIES = $(NAME)_all
 
 include $(MKFILES_ROOT)/qtargets.mk
 
+#Where ports/muslflt was installed. Its README advises against installing it into the
+#SDP, where other ports would link against it too, so it can have its own folder.
+MUSLFLT_ROOT ?= $(INSTALL_ROOT)
+
 #Search paths for all of CMake's find_* functions
-CMAKE_FIND_ROOT_PATH := $(QNX_TARGET);$(QNX_TARGET)/$(CPUVARDIR);$(INSTALL_ROOT)/$(CPUVARDIR)
+CMAKE_FIND_ROOT_PATH := $(QNX_TARGET);$(QNX_TARGET)/$(CPUVARDIR);$(INSTALL_ROOT)/$(CPUVARDIR);$(MUSLFLT_ROOT)/$(CPUVARDIR)
 
 #Path to CMake modules installed by other packages
 CMAKE_MODULE_PATH := $(QNX_TARGET)/$(CPUVARDIR)/$(PREFIX)/lib/cmake;$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib/cmake
@@ -60,6 +64,7 @@ CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
              -DCMAKE_INSTALL_LIBDIR="$(CPUVARDIR)/$(PREFIX)/lib" \
              -DCMAKE_INSTALL_BINDIR="$(CPUVARDIR)/$(PREFIX)/bin" \
              -DCMAKE_INSTALL_INCLUDEDIR="$(PREFIX)/include" \
+             -DCMAKE_INSTALL_DATADIR="$(PREFIX)/share" \
              -DCMAKE_PREFIX_PATH="$(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)" \
              -DCMAKE_FIND_ROOT_PATH="$(CMAKE_FIND_ROOT_PATH)" \
              -DCMAKE_MODULE_PATH="$(CMAKE_MODULE_PATH)" \
@@ -94,20 +99,13 @@ CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
 
 MAKE_ARGS ?= -j $(firstword $(JLEVEL) 1)
 
-#Patches for the upstream source (see patches/ for what each one does and why).
-#Each is applied once, before configuring; a patch that no longer applies stops the build.
-PATCHES := $(sort $(wildcard $(PROJECT_ROOT)/patches/*.patch))
+#With BUILD_TESTING=ON, install also puts the unit tests here, with the plugins and data
+#files they read and the script that runs them (see README.md, "How to run tests").
+TESTS_BUILD_DIR = build/$(CPUVARDIR)/$(PREFIX)
+TESTS_INSTALL_DIR = $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/bin/$(NAME)_tests
 
 ifndef NO_TARGET_OVERRIDE
 $(NAME)_all:
-	@for p in $(PATCHES); do \
-	    if git -C "$(QNX_PROJECT_ROOT)" apply --reverse --check "$$p" >/dev/null 2>&1; then \
-	        echo "patch already applied: $$p"; \
-	    else \
-	        git -C "$(QNX_PROJECT_ROOT)" apply "$$p" || exit 1; \
-	        echo "patch applied: $$p"; \
-	    fi; \
-	done
 	@mkdir -p build
 	@cd build && cmake $(CMAKE_ARGS) $(QNX_PROJECT_ROOT)
 	@cd build && make VERBOSE=1 all $(MAKE_ARGS)
@@ -115,6 +113,18 @@ $(NAME)_all:
 install check: $(NAME)_all
 	@echo Installing...
 	@cd build && make VERBOSE=1 install $(MAKE_ARGS)
+ifeq ($(BUILD_TESTING),ON)
+	@echo Installing the unit tests to $(TESTS_INSTALL_DIR)
+	@rm -rf $(TESTS_INSTALL_DIR)
+	@mkdir -p $(TESTS_INSTALL_DIR)/lib/package_uri
+	@find $(TESTS_BUILD_DIR)/bin -name '*_test' ! -name '*_benchmark_test' ! -name '*_performance_test' \
+	    -exec cp {} $(TESTS_INSTALL_DIR)/ \;
+	@cp -r $(TESTS_BUILD_DIR)/lib/mujoco_plugin $(TESTS_INSTALL_DIR)/lib/
+	@cp $(TESTS_BUILD_DIR)/lib/libpackage_uri.so $(TESTS_INSTALL_DIR)/lib/package_uri/
+	@cp -r $(QNX_PROJECT_ROOT)/test $(QNX_PROJECT_ROOT)/model $(TESTS_INSTALL_DIR)/
+	@cp $(PROJECT_ROOT)/qnxtests.sh $(TESTS_INSTALL_DIR)/
+	@chmod 755 $(TESTS_INSTALL_DIR)/qnxtests.sh
+endif
 	@echo Done.
 
 clean iclean spotless:
@@ -125,4 +135,6 @@ uninstall quninstall huninstall cuninstall: clean
 	@rm -rf $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib/libmujoco.so*
 	@rm -rf $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib/cmake/mujoco
 	@rm -rf $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib/pkgconfig/mujoco.pc
+	@rm -rf $(INSTALL_ROOT)/$(PREFIX)/share/mujoco
+	@rm -rf $(TESTS_INSTALL_DIR)
 endif

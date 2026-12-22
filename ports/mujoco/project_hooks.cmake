@@ -4,13 +4,13 @@ if (QNX)
     # ---- muslflt linkage ----
     # MuJoCo writes and parses numbers with printf/strtod (XML, model files), and its
     # tests compare the text exactly. libmuslflt gives QNX the same floating point
-    # conversion results as other platforms.
+    # conversion results as other platforms, so the build stops without it.
     find_library(MUSLFLT NAMES libmuslflt.a)
     if (MUSLFLT)
         message(STATUS "Using libmuslflt for correct floating point conversion behavior on QNX")
         add_link_options(-Wl,--whole-archive "${MUSLFLT}" -Wl,--no-whole-archive)
     else()
-        message(WARNING "libmuslflt not found, tests involving floating point conversion may not pass on QNX")
+        message(FATAL_ERROR "libmuslflt not found. Build ports/muslflt first and set MUSLFLT_ROOT to where it is installed (see README.md)")
     endif()
 
     # ---- miniz: GNU C90 instead of strict C90 ----
