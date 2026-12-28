@@ -75,5 +75,8 @@ Run the tests
 ```bash
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/data/home/qnxuser/lib
 cd build
-./onnxruntime_test_all
+# Since 1.24, the unit tests are split into several programs, e.g.
+./onnxruntime_provider_test
+./onnxruntime_shared_lib_test
+./onnxruntime_ep_graph_test
 ```
