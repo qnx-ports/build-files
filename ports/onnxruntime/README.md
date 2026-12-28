@@ -29,7 +29,7 @@ source ~/qnx800/qnxsdp-env.sh
 
 # Install dependencies
 ./build-files/ports/onnxruntime/install_all.sh
-git clone -b qnx-v1.23.2 https://github.com/qnx-ports/onnxruntime && cd onnxruntime
+git clone -b qnx-v1.24.4 https://github.com/qnx-ports/onnxruntime && cd onnxruntime
 git submodule update --init
 cd -
 
@@ -46,7 +46,7 @@ source ~/qnx800/qnxsdp-env.sh
 
 # Install dependencies
 ./build-files/ports/onnxruntime/install_all.sh
-git clone -b qnx-v1.23.2 https://github.com/qnx-ports/onnxruntime && cd onnxruntime
+git clone -b qnx-v1.24.4 https://github.com/qnx-ports/onnxruntime && cd onnxruntime
 git submodule update --init
 cd -
 
@@ -75,5 +75,8 @@ Run the tests
 ```bash
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/data/home/qnxuser/lib
 cd build
-./onnxruntime_test_all
+# Since 1.24, the unit tests are split into several programs, e.g.
+./onnxruntime_provider_test
+./onnxruntime_shared_lib_test
+./onnxruntime_ep_graph_test
 ```

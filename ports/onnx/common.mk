@@ -90,6 +90,17 @@ CMAKE_ARGS = -DCMAKE_TOOLCHAIN_FILE=$(PROJECT_ROOT)/qnx.nto.toolchain.cmake \
 
 MAKE_ARGS ?= -j $(firstword $(JLEVEL) 1)
 
+#onnxruntime's unit tests look for onnx/onnx-ml.proto in the include
+#directory to generate their own test protos, but upstream ONNX only
+#installs headers. Install the .proto and .proto3 files next to them.
+ONNX_PROTO_FILES = $(filter-out %.in.proto,$(wildcard $(QNX_PROJECT_ROOT)/onnx/*.proto $(QNX_PROJECT_ROOT)/onnx/*.proto3))
+
+#ONNX exports INTERFACE_INCLUDE_DIRECTORIES as <prefix>/include (hardcoded
+#$<INSTALL_INTERFACE:include> in its cmake/Utils.cmake), but this port
+#installs headers to <prefix>/$(PREFIX)/include. Fix the path in the
+#installed targets file so that find_package(ONNX) works downstream.
+ONNX_TARGETS_FILE = $(INSTALL_ROOT)/$(CPUVARDIR)/$(PREFIX)/lib/cmake/ONNX/ONNXTargets.cmake
+
 ifndef NO_TARGET_OVERRIDE
 $(NAME)_all:
 	@mkdir -p build
@@ -99,6 +110,8 @@ $(NAME)_all:
 install check: $(NAME)_all
 	@echo Installing...
 	@cd build && make VERBOSE=1 install $(MAKE_ARGS)
+	@install -m 644 $(ONNX_PROTO_FILES) $(INSTALL_ROOT)/$(PREFIX)/include/onnx/
+	@sed -i 's|"$${_IMPORT_PREFIX}/include"|"$${_IMPORT_PREFIX}/$(PREFIX)/include"|' $(ONNX_TARGETS_FILE)
 	@echo Done.
 
 clean iclean spotless:
